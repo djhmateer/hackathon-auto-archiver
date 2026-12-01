@@ -71,6 +71,27 @@ def test_left_merge():
     assert left.get("stats") == {"views": 10, "likes": 5}
 
 
+def test_merge_with_itself_changes_nothing(basic_metadata, media_file):
+    # an extractor can return the same item the orchestrator gave it, which is then merged into itself
+    basic_metadata.set("tags", ["a"]).set("stats", {"views": 10})
+    basic_metadata.add_media(media_file(filename="video.mp4"), "m1")
+
+    assert basic_metadata.merge(basic_metadata) is basic_metadata
+    assert basic_metadata.merge(basic_metadata, overwrite_left=False) is basic_metadata
+    assert len(basic_metadata.media) == 1
+    assert basic_metadata.get("tags") == ["a"]
+    assert basic_metadata.get("stats") == {"views": 10}
+
+
+def test_merge_with_equal_copy_still_merges(media_file):
+    # the self check is identity, so a separate but equal Metadata is still merged
+    left, right = Metadata(), Metadata()
+    left.add_media(media_file(filename="a.jpg"))
+    right.add_media(media_file(filename="a.jpg"))
+    left.merge(right)
+    assert len(left.media) == 2
+
+
 def test_media_management(basic_metadata, media_file):
     media1 = media_file(hash_value="abc")
     media2 = media_file(hash_value="abc")  # Duplicate

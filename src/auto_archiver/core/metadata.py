@@ -45,7 +45,10 @@ class Metadata:
         - If `True`, this instance's values are overwritten by `right`.
         - If `False`, the inverse applies.
         """
-        if not right:
+        # DM 1st Dec 26 - the orchestrator merges what an extractor returns into the item it gave it; some
+        # (eg instagram_api) return that same item, and merging it into itself doubled every media and list,
+        # so the enrichers hashed and thumbnailed each file twice. `is`, not ==: equal copies still merge
+        if not right or right is self:
             return self
         if overwrite_left:
             if right.status and len(right.status):

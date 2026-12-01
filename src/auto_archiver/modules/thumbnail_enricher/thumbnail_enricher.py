@@ -60,8 +60,10 @@ class ThumbnailEnricher(Enricher):
                     output_path = os.path.join(folder, f"out{index}.jpg")
                     try:
                         # capture stderr so a failing thumbnail is reported instead of aborting the whole enricher
+                        # DM 1st Dec 26 - pix_fmt: ffmpeg 8's mjpeg encoder refuses limited-range YUV
+                        # ("Non full-range YUV is non-standard"), which lost the last thumbnails of some videos
                         ffmpeg.input(m.filename, ss=timestamp).filter("scale", 512, -1).output(
-                            output_path, vframes=1, loglevel="error"
+                            output_path, vframes=1, pix_fmt="yuvj420p", loglevel="error"
                         ).run(capture_stdout=True, capture_stderr=True)
 
                         if not os.path.exists(output_path):
