@@ -1300,6 +1300,10 @@ class WaczExtractorEnricher(Enricher, Extractor):
                     
                     # logger.debug('Part 2 - On to next record')
 
+            # the crawl's collection (WARC, WACZ, copy of the logged in profile) is ~560 MB and isn't read again.
+            # A long carousel made 29 of these and left 16 GB on disk until the next FB job
+            shutil.rmtree(os.path.join(linux_tmp_dir, "collections", collection), ignore_errors=True)
+
             logger.info(
                 f"FB crawl {current_fb_id=} took {crawl_seconds:.0f}s, added {len(added_this_crawl)} media, "
                 f"next fb_ids {list_of_next_fb_ids}"

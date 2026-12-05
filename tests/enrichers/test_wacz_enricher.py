@@ -608,6 +608,48 @@ def test_facebook_single_photo_post_without_photo_node_adds_no_image(wacz_enrich
     assert "strategy=single_photo_not_found" in summary
 
 
+def test_facebook_carousel_crawl_removes_its_collection(wacz_enricher, tmp_path, mocker) -> None:
+    """each Part 2 crawl's collection (~560 MB in production) is removed once read - the media taken from it stay"""
+    from io import BytesIO
+
+    from warcio.statusandheaders import StatusAndHeaders
+    from warcio.warcwriter import WARCWriter
+
+    aatmp = tmp_path / "aatmp"
+    mocker.patch("os.path.expanduser", return_value=str(aatmp))
+    collection_dir = aatmp / "collections" / "c"
+    collection_dir.mkdir(parents=True)
+    warc_path = collection_dir / "c_0.warc.gz"
+    with open(warc_path, "wb") as f:
+        writer = WARCWriter(f, gzip=True)
+        writer.write_record(
+            writer.create_warc_record(
+                "https://www.facebook.com/ajax/bulk-route-definitions/",
+                "request",
+                payload=BytesIO(b"route_urls[0]=%2Fphoto%2F%3Ffbid%3D222%26set%3Dpcb.999%26__aaid=0"),
+                http_headers=StatusAndHeaders("POST /ajax/bulk-route-definitions/ HTTP/1.1", [], is_http_request=True),
+            )
+        )
+        writer.write_record(
+            writer.create_warc_record(
+                FB_PHOTO_IMAGE_URL,
+                "response",
+                payload=BytesIO(b"\xff\xd8" + b"0" * 20000),
+                http_headers=StatusAndHeaders("200 OK", [("Content-Type", "image/jpeg")], protocol="HTTP/1.1"),
+            )
+        )
+    mocker.patch.object(wacz_enricher, "_fb_browsertrix_crawl", return_value=("c", str(warc_path), 1.0))
+    metadata = Metadata().set_url(FB_POST_URL)
+
+    next_fb_ids = wacz_enricher.save_images_to_enrich_object_from_url_using_browsertrix(
+        "https://www.facebook.com/photo/?fbid=111", metadata, "111", "999"
+    )
+
+    assert next_fb_ids == ["222"]
+    assert not collection_dir.exists()
+    assert [os.path.exists(m.filename) for m in metadata.media] == [True]
+
+
 FB_PROFILE_URL = "https://www.facebook.com/munigaza"
 # a profile's feed whose top post is text only, with carousels further down
 FB_TEXT_STORY = b'{"post_id":"1450854020483210","attachments":[]}'
