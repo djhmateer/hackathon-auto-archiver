@@ -226,7 +226,7 @@ def test_waiting_jobs_say_why(conn):
     db.beat(conn, "worker-supervisor-vm1")  # an idle worker that's up, so the pool isn't all busy
     add_job(conn, sheet_id, 6, "free.com")  # claimable, so not shown
     run_job(conn, sheet_id, 7, "instagram.com", worker="vm2")
-    add_job(conn, sheet_id, 8, "instagram.com")  # its site_limits limit is 2, so claimable while row 7 runs
+    add_job(conn, sheet_id, 8, "instagram.com")  # its site_limits limit is 3, so claimable while row 7 runs
     screen = "\n".join(dashboard.waiting(conn))
     assert "3 queued job(s) that can't be claimed yet" in screen
     assert "row 3 busy.com: " + YELLOW + "site busy" in screen

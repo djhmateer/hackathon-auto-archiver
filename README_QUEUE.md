@@ -247,7 +247,7 @@ $Q "UPDATE workers SET pool = '<pool>' WHERE name = '<worker_hostname>'"   # to 
 There are no job priorities. A worker claims from the tab with the fewest running jobs for its weight first, then the oldest job (lowest id). It skips a job whose site (`jobs.domain`) already has a job running, so no site runs more than one at a time, unless the site is in the `site_limits` table (`site`, `max_running`):
 
 - `drive.google.com` and `docs.google.com`: 100, more than there are workers, so no limit, as their jobs use no cookies. Each is its own site rather than `google.com` (`OWN_SITES` in `utils/url.py`), so `www.google.com` (eg Search and Maps) still runs one at a time.
-- `instagram.com`: 2, so a long profile job doesn't hold back every post.
+- `instagram.com`: 3, so a long profile job doesn't hold back every post (2 until 7 Dec 2026, raised to clear bulk pastes faster). Each job's WACZ crawl uses the logged-in `profile.tar.gz`, so if crawls start coming back logged out, put it back to 2.
 - `youtube.com`: 3, as it uses no cookies, only a PO token.
 - `t.me`: 2. Every worker uses the same Telegram session, which is only safe while they all go out through the same IP, as Telegram revokes a session used from two IPs at once.
 
