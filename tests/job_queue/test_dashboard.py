@@ -369,6 +369,19 @@ def test_sheets_show_how_often_a_tab_is_read_and_its_typical_and_slowest_gaps(co
     assert "active" not in lines[2] and "quiet" not in lines[2], "a tab that's off isn't read"
 
 
+def test_sheets_show_when_a_tab_last_had_a_job_added(conn):
+    with_jobs = add_sheet(conn, gid=1)
+    add_sheet(conn, gid=2)
+    older = add_job(conn, with_jobs, 2, "site1.com")
+    newer = add_job(conn, with_jobs, 3, "site1.com")
+    conn.execute("UPDATE jobs SET added_at = now() - interval '2 days 3 hours' WHERE id = %s", (older,))
+    conn.execute("UPDATE jobs SET added_at = now() - interval '5 minutes' WHERE id = %s", (newer,))
+
+    lines = dashboard.sheets(conn)[2:]
+    assert "5m ago" in lines[0] and "2d 3h" not in lines[0], "the newest job counts"
+    assert "ago" not in lines[1], "a tab with no jobs (and never read) shows no last job"
+
+
 def test_a_tab_sync_has_stopped_reading_shows_the_time_since_its_last_read(conn):
     sheet_id = add_sheet(conn)
     add_job(conn, sheet_id, 2, "site1.com")

@@ -43,7 +43,8 @@ SYNC_INTERVAL_SECONDS = 60
 SLOW_SPREADSHEET_SECONDS = 0
 # DM 20th Nov 26 - a pass over every tab took ~50s, so new rows waited up to a minute. Now a tab with a job created in
 # the last ACTIVE_DAYS is read every pass (the coordinator's SYNC_SECONDS, 15s), and the rest every QUIET_TAB_SECONDS
-ACTIVE_DAYS = 7
+# DM 7th Dec 26 - was 7: only tabs used in the last 3 days are read every pass
+ACTIVE_DAYS = 3
 QUIET_TAB_SECONDS = 5 * 60
 # when sync last read each tab, by sheets.id, in time.monotonic() seconds
 _last_read = {}

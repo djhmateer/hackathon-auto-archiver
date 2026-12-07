@@ -250,20 +250,20 @@ def sheets(conn, pool: str = None) -> list[str]:
             "   done and failed are for the last 24h; rows have a URL, blank of them have no status; "
             f"active tabs are read every {SYNC_SECONDS}s, quiet ones every {ago(QUIET_TAB_SECONDS)}, red if not for {ago(READ_LATE_SECONDS)}; "
             f"typical and slowest are the median and longest gaps between reads that ended in the last {READ_GAP_MINUTES}m, "
-            "slowest counting the time since the last read",
+            f"slowest counting the time since the last read; a job added in the last {ACTIVE_DAYS}d keeps a tab active",
         ),
         colour(
             DIM,
             f"  {'':<{TAB_WIDTH}} {'pool':<{POOL_WIDTH}} {'queued':>6} {'running':>7} {'done':>6} {'failed':>6}"
             f" {'rows':>6} {'blank':>6}"
-            f"   {'last read':<9} {'read':<6} {'typical':<7} {'slowest':<7}",
+            f"   {'last read':<9} {'read':<6} {'typical':<7} {'slowest':<7} {'last job':<11}",
         ),
     ]
     rows = conn.execute(
         f"""
         SELECT s.id, s.spreadsheet_name, s.worksheet, s.enabled, s.paused_until > now() AS paused, s.paused_until, o.pool,
             s.url_rows, s.blank_rows, s.read_error, extract(epoch FROM now() - s.last_read_at)::int AS read_seconds_ago,
-            gaps.typical_gap, gaps.slowest_gap,
+            gaps.typical_gap, gaps.slowest_gap, extract(epoch FROM now() - max(j.added_at))::int AS job_seconds_ago,
             count(j.id) FILTER (WHERE j.status = 'queued') AS queued,
             count(j.id) FILTER (WHERE j.status = 'running') AS running,
             count(j.id) FILTER (WHERE j.status = 'done' AND j.finished_at > now() - interval '1 day') AS done,
@@ -314,10 +314,11 @@ def sheets(conn, pool: str = None) -> list[str]:
         if row["enabled"] and seconds is not None:
             typical = "" if row["typical_gap"] is None else ago(row["typical_gap"])
             slowest = ago(max(row["slowest_gap"] or 0, seconds))
+        last_job = "" if row["job_seconds_ago"] is None else f"{ago(row['job_seconds_ago'])} ago"
         lines.append(
             f"  {name:<{TAB_WIDTH}} {pool} {row['queued']:>6} {row['running']:>7} {done} {failed}"
             f" {url_rows:>6} {blank_rows:>6}"
-            f"   {read} {how_often:<6} {typical:<7} {slowest:<7} {state}"
+            f"   {read} {how_often:<6} {typical:<7} {slowest:<7} {last_job:<11} {state}"
         )
         # only an enabled tab is read, so an old error on one that's off is left dim
         if row["read_error"]:
