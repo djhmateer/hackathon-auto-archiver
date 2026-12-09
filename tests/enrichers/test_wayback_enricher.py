@@ -104,6 +104,25 @@ def test_enrich_post_failure(wayback_extractor_enricher, metadata, mock_is_auth_
     assert "Internet archive failed with status of 500" in metadata.get("wayback")
 
 
+def test_enrich_post_500_is_a_warning_not_an_error(
+    wayback_extractor_enricher, metadata, mock_is_auth_wall, mock_post_success, caplog
+):
+    mock_is_auth_wall(False)
+    mock_post_success(json_data={"error": "server error"}, status_code=500)
+    assert wayback_extractor_enricher.enrich(metadata) is False
+    assert [r.levelname for r in caplog.records if "Internet archive failed" in r.message] == ["WARNING"]
+
+
+def test_enrich_post_401_is_still_an_error(
+    wayback_extractor_enricher, metadata, mock_is_auth_wall, mock_post_success, caplog
+):
+    # a 401 can also mean the key has been revoked, so it must stay visible as an error
+    mock_is_auth_wall(False)
+    mock_post_success(json_data={"message": "You need to be logged in to use Save Page Now."}, status_code=401)
+    assert wayback_extractor_enricher.enrich(metadata) is False
+    assert [r.levelname for r in caplog.records if "Internet archive failed" in r.message] == ["ERROR"]
+
+
 def test_enrich_post_503_is_a_warning_not_an_error(
     wayback_extractor_enricher, metadata, mock_is_auth_wall, mock_post_success, caplog
 ):

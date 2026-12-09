@@ -92,7 +92,9 @@ class WaybackExtractorEnricher(Enricher, Extractor):
             em = f"Internet archive failed with status of {r.status_code}: {error_content}"
             # DM 19th Nov 26 - a 503 is IA "Temporarily Offline", their outage not ours, so not an error
             # DM 21st Nov 26 - nor is a 429, eg too many Save Page Now sessions open at once on the account
-            if r.status_code in (429, 503):
+            # DM 9th Dec 26 - nor is any other 5xx (eg a 500 HTML page), IA's server failing; a 401 stays an error as
+            # it is also what a revoked key looks like
+            if r.status_code == 429 or r.status_code >= 500:
                 logger.warning(em)
             else:
                 logger.error(em)
