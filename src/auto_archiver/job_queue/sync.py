@@ -148,7 +148,7 @@ def decide(
                 folder = tab_folder(row.folder, spreadsheet_name, tab_title, use_sheet_names)
                 # the site, not the hostname, as the queue runs one job per site at a time
                 actions.append(Action(ADD, row.number, row.url, domain=site_for_hostname(hostname), folder=folder))
-        elif (row.status == db.STATUS_QUEUED or db.is_in_progress(row.status)) and not blocked:
+        elif (db.is_queued(row.status) or db.is_in_progress(row.status)) and not blocked:
             # rule 3, unless the job's last write came after this read, so the row has already moved on
             if state.written_since_snapshot:
                 continue

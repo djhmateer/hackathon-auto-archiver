@@ -29,6 +29,11 @@ def is_in_progress(status: str) -> bool:
     return status == STATUS_IN_PROGRESS or status.startswith(f"{STATUS_IN_PROGRESS} (")
 
 
+def is_queued(status: str) -> bool:
+    """Queued, or queued with a reason, eg 'Queued - facebook.com paused' (mark_paused_site_rows)"""
+    return status == STATUS_QUEUED or status.startswith(f"{STATUS_QUEUED} - ")
+
+
 ENV_FILE = Path(".env")  # in the repo root, which everything runs from
 MAX_ATTEMPTS = 3
 # setup failures in a row before a sheet is paused
@@ -97,6 +102,43 @@ def add_alert_once(conn: psycopg.Connection, kind: str, message: str) -> None:
         """,
         {"kind": kind, "message": message},
     )
+
+
+def pause_site(conn: psycopg.Connection, site: str) -> None:
+    """
+    Stops new jobs for site (as jobs.domain) being claimed, by setting its site_limits to 0 running. Resumed by
+    deleting its site_limits row (or setting a limit above 0)
+    """
+    conn.execute(
+        """
+        INSERT INTO site_limits (site, max_running) VALUES (%s, 0)
+        ON CONFLICT (site) DO UPDATE SET max_running = 0
+        """,
+        (site,),
+    )
+
+
+def mark_paused_site_rows(conn: psycopg.Connection) -> int:
+    """
+    Run each coordinator cycle. A queued job on a paused site (pause_site) gets eg 'Queued - facebook.com paused' on
+    its row, and once the site is resumed, the plain Queued again. Returns how many rows it changed
+    """
+    return conn.execute(
+        """
+        INSERT INTO sheet_writes (job_id, cells)
+        SELECT id, jsonb_build_object('status', wanted) FROM (
+            SELECT j.id,
+                CASE WHEN l.max_running = 0 THEN %(queued)s || ' - ' || j.domain || ' paused' ELSE %(queued)s END
+                    AS wanted,
+                (SELECT cells->>'status' FROM sheet_writes w WHERE w.job_id = j.id AND w.cells ? 'status'
+                 ORDER BY w.id DESC LIMIT 1) AS shown
+            FROM jobs j LEFT JOIN site_limits l ON l.site = j.domain
+            WHERE j.status = 'queued'
+        ) queued
+        WHERE shown LIKE %(queued)s || '%%' AND shown <> wanted
+        """,
+        {"queued": STATUS_QUEUED},
+    ).rowcount
 
 
 def get_unsent_alerts(conn: psycopg.Connection, kinds: tuple) -> list[dict]:

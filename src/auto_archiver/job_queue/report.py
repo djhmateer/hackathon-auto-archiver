@@ -121,6 +121,9 @@ def problems(conn, jobs: list[dict], hours: int, coordinator_commit: str, coordi
     if queued["n"] and queued["oldest"] > QUEUED_TOO_LONG_SECONDS:
         found.append(f"{queued['n']} job(s) queued, the oldest added {ago(queued['oldest'])} ago")
 
+    for paused in conn.execute("SELECT site FROM site_limits WHERE max_running = 0 ORDER BY site").fetchall():
+        found.append(f"{paused['site']} is paused (site_limits 0), so none of its jobs run")
+
     now = db.now(conn)
     for sheet in db.get_sheets(conn):
         name = dashboard.tab(sheet)

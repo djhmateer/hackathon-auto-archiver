@@ -25,7 +25,7 @@ def module(conn, monkeypatch, database_url):
     return feeder
 
 
-def add_claimed_job(conn, module, folder="", url=URL):
+def add_claimed_job(conn, module, folder="", url=URL, domain="example.com"):
     sheet = conn.execute(
         """
         INSERT INTO sheets (spreadsheet_id, worksheet_gid, worksheet, config, enabled)
@@ -33,7 +33,7 @@ def add_claimed_job(conn, module, folder="", url=URL):
         """,
         (CONFIG,),
     ).fetchone()["id"]
-    job_id = db.add_job(conn, sheet, 2, url, "example.com", folder)
+    job_id = db.add_job(conn, sheet, 2, url, domain, folder)
     conn.execute("UPDATE jobs SET available_at = now() - interval '1 minute' WHERE id = %s", (job_id,))
     job = db.claim_job(conn, "vm1")
     module.job_id, module.lease_token = job_id, str(job["lease_token"])
@@ -140,6 +140,51 @@ def test_a_block_asking_for_a_requeue_on_idf_il_raises_an_alert(conn, module, ur
 )
 def test_no_alert_for_other_sites_or_blocks(conn, module, url, note):
     assert finish_blocked(conn, module, url, note) == []
+
+
+FACEBOOK_URL = "https://www.facebook.com/<page>/posts/1"
+
+
+def finish_facebook(conn, module, status):
+    job = add_claimed_job(conn, module, url=FACEBOOK_URL, domain="facebook.com")
+    list(module)
+    item = Metadata().set_url(FACEBOOK_URL)
+    item.status = status
+    module.done(item)
+    return job
+
+
+def test_a_logged_out_facebook_job_pauses_facebook_clears_its_status_and_raises_an_alert(conn, module):
+    job = finish_facebook(conn, module, "FACEBOOK PROBLEM: create new account, forgotten password")
+    limit = conn.execute("SELECT max_running FROM site_limits WHERE site = 'facebook.com'").fetchone()
+    assert limit["max_running"] == 0
+    alerts = conn.execute("SELECT kind, message FROM admin_alerts").fetchall()
+    assert [a["kind"] for a in alerts] == ["facebook_paused"]
+    first_line, rest = alerts[0]["message"].split("\n", 1)
+    assert first_line == "facebook.com jobs paused: tab tab1 row 2 came back logged out"
+    assert "DELETE FROM site_limits WHERE site = 'facebook.com';" in rest
+    assert f"URL: {FACEBOOK_URL}" in rest
+
+    # done as blocked, with a blank status on its row, so sync queues it again
+    current = db.get_job(conn, job["id"])
+    assert (current["status"], current["outcome"]) == ("done", "blocked")
+    assert current["error"] == "facebook.com paused: FACEBOOK PROBLEM: create new account, forgotten password"
+    assert db.get_last_cells(conn, job["id"]) == {"status": ""}
+
+    # no Facebook jobs are claimed, but other sites' are
+    sheet = conn.execute("SELECT id FROM sheets").fetchone()["id"]
+    db.add_job(conn, sheet, 2, FACEBOOK_URL, "facebook.com")
+    other = db.add_job(conn, sheet, 4, URL, "example.com")
+    conn.execute("UPDATE jobs SET available_at = now() - interval '1 minute'")
+    assert db.claim_job(conn, "vm2")["id"] == other
+    assert db.claim_job(conn, "vm3") is None
+
+
+def test_a_facebook_job_that_worked_pauses_nothing(conn, module):
+    job = finish_facebook(conn, module, "yt-dlp_Facebook: success")
+    assert db.get_job(conn, job["id"])["status"] == "done"
+    assert conn.execute("SELECT * FROM site_limits WHERE site = 'facebook.com'").fetchone() is None
+    assert conn.execute("SELECT * FROM admin_alerts").fetchall() == []
 
 
 def test_done_saves_the_stats_and_each_file(conn, module, tmp_path):

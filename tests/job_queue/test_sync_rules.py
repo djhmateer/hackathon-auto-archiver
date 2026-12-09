@@ -57,6 +57,10 @@ def test_queued_status_with_no_job_raises_an_alert():
     assert kinds(decide([Row(2, URL, status="Queued")], {})) == [ALERT]
 
 
+def test_queued_for_a_paused_site_with_no_job_raises_an_alert():
+    assert kinds(decide([Row(2, URL, status="Queued - facebook.com paused")], {})) == [ALERT]
+
+
 def test_in_progress_status_with_no_job_raises_an_alert():
     assert kinds(decide([Row(2, URL, status="Archive in progress")], {})) == [ALERT]
 

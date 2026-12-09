@@ -454,6 +454,8 @@ def waiting(conn, pool: str = None) -> list[str]:
                                  WHERE o.id = s.organisation_id) THEN 'no worker in its pool'
                 WHEN s.paused_until > now() THEN 'sheet is paused'
                 WHEN j.available_at > now() THEN 'retry'
+                -- db.pause_site, eg Facebook logged out
+                WHEN (SELECT max_running FROM site_limits WHERE site = j.domain) = 0 THEN 'site paused'
                 WHEN NOT {db.SITE_HAS_ROOM} THEN 'site busy'
                 -- eg the glan pool's workers are busy while the cir workers are idle. The same test as claim_job
                 WHEN NOT EXISTS (SELECT 1 FROM organisations o WHERE o.id = s.organisation_id AND EXISTS ({db.IDLE_WORKER}))

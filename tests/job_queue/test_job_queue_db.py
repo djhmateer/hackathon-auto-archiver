@@ -681,3 +681,34 @@ def test_a_deploy_releases_only_that_workers_running_jobs_with_their_attempt_bac
     )
     assert db.claim_job(conn, "vm2")["id"] == mine  # straight away, no retry delay
     assert job(conn, other)["status"] == "running"
+
+
+# pausing a site
+
+
+def statuses(conn, job_id) -> list[str]:
+    return [w["cells"]["status"] for w in sheet_writes(conn, job_id)]
+
+
+def test_a_paused_sites_queued_rows_say_so_until_it_is_resumed(conn):
+    sheet_id = add_sheet(conn)
+    paused = add_job(conn, sheet_id, 2, "facebook.com")
+    other = add_job(conn, sheet_id, 3, "example3.com")
+    db.pause_site(conn, "facebook.com")
+    assert db.mark_paused_site_rows(conn) == 1
+    assert db.mark_paused_site_rows(conn) == 0, "nothing more to write while it stays paused"
+    assert statuses(conn, paused) == ["Queued", "Queued - facebook.com paused"]
+    assert statuses(conn, other) == ["Queued"]
+
+    conn.execute("DELETE FROM site_limits WHERE site = 'facebook.com'")
+    assert db.mark_paused_site_rows(conn) == 1
+    assert statuses(conn, paused) == ["Queued", "Queued - facebook.com paused", "Queued"]
+
+
+def test_a_paused_sites_row_already_showing_in_progress_is_left_alone(conn):
+    # eg a job requeued after its worker was lost
+    job_id = add_job(conn, add_sheet(conn), 2, "facebook.com")
+    db.claim_job(conn, "vm1")
+    conn.execute("UPDATE jobs SET status = 'queued' WHERE id = %s", (job_id,))
+    db.pause_site(conn, "facebook.com")
+    assert db.mark_paused_site_rows(conn) == 0

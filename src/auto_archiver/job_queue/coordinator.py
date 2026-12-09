@@ -36,6 +36,12 @@ def cleanup(conn) -> None:
         logger.warning(f"Cleanup requeued {requeued} job(s) with an expired lease and failed {failed}")
 
 
+def mark_paused_site_rows(conn) -> None:
+    changed = db.mark_paused_site_rows(conn)
+    if changed:
+        logger.info(f"Updated the status of {changed} queued row(s) for a site paused or resumed")
+
+
 def describe_job(job: dict) -> str:
     config = db.describe_config(job["config"])
     return (
@@ -133,6 +139,7 @@ def cycle(conn, sync_due: bool, watcher: Watcher = None) -> None:
         run_step("sync", lambda: sync.sync_cycle(conn, after_each=watch_and_write))
     watch_and_write()
     run_step("cleanup", lambda: cleanup(conn))
+    run_step("paused sites", lambda: mark_paused_site_rows(conn))
     run_step("alerts", lambda: alerts.email_alerts(conn))
     db.beat(conn, "coordinator")
 

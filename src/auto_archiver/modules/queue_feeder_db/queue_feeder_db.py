@@ -168,8 +168,39 @@ class QueueFeederDB(Feeder, Database):
             # the stats are extra: losing them mustn't lose the archive's result
             logger.error(f"Couldn't work out the archive's stats, saving the result without them: {e}")
             result, files = None, ()
+        if (item.status or "").startswith("FACEBOOK PROBLEM"):
+            error = f"{self.job['domain']} paused: {cells['status']}"
+            self._pause_facebook(error)
+            # a blank status, so sync queues the row again, to wait with the rest until Facebook is resumed
+            self._finish("done", {"status": ""}, error=error, result=result, files=files, outcome="blocked")
+            return
         self._finish("done", cells, result=result, files=files, outcome=job_outcome(item))
         self._alert_if_blocked(cells["status"])
+
+    def _pause_facebook(self, reason: str) -> None:
+        """
+        DM 9th Dec 26 - a FACEBOOK PROBLEM status (the screenshot enricher saw Facebook's log in prompts) means the
+        Facebook cookies need refreshing, and every Facebook job until then comes back logged out. So stop claiming
+        them (site_limits 0) and email the admin, who resumes them by deleting the site_limits row. done() then clears
+        the row's status, so it's queued again with the rest, which the coordinator marks as paused
+        """
+        site = self.job["domain"]
+        tab = db.describe_tab(self.job["spreadsheet_name"], self.job["worksheet"])
+        message = (
+            f"{site} jobs paused: {tab} row {self.job['row_number']} came back logged out\n\n"
+            f"Refresh the Facebook cookies, then resume with, on the coordinator:\n"
+            f"    DELETE FROM site_limits WHERE site = '{site}';\n"
+            f"This row and the other queued {site} rows then run again by themselves.\n\n"
+            f"URL: {self.job['url']}\nJob: {self.job_id}, {reason}"
+        )
+        logger.warning(f"Pausing {site} jobs and clearing this row's status, as it came back logged out")
+
+        def pause(conn):
+            with conn.transaction():
+                db.pause_site(conn, site)
+                db.add_alert(conn, "facebook_paused", message)
+
+        self._with_database(pause)
 
     def _alert_if_blocked(self, status: str) -> None:
         """

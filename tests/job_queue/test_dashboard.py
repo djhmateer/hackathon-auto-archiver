@@ -236,6 +236,15 @@ def test_waiting_jobs_say_why(conn):
     assert "row 8" not in screen
 
 
+def test_waiting_jobs_on_a_paused_site_say_so(conn):
+    sheet_id = add_sheet(conn)
+    add_job(conn, sheet_id, 2, "facebook.com")
+    db.beat(conn, "worker-supervisor-vm1")
+    db.pause_site(conn, "facebook.com")
+    screen = "\n".join(dashboard.waiting(conn))
+    assert "row 2 facebook.com: " + YELLOW + "site paused" in screen
+
+
 def test_waiting_jobs_on_a_paused_sheet_show_its_setup_error(conn):
     sheet_id = add_sheet(conn)
     add_job(conn, sheet_id, 2, "site1.com")

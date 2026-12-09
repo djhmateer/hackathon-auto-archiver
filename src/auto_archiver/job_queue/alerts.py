@@ -21,6 +21,7 @@ EMAIL_KINDS = (
     "worker_paused",  # worker_supervisor: a worker's jobs keep failing quickly, so it has stopped claiming for a while
     "writer_discarded",  # db.discard_job_writes: a result couldn't go to the sheet, as its row moved or tab went
     "reboot_failed",  # worker_supervisor: a worker couldn't do its daily reboot
+    "facebook_paused",  # queue_feeder_db: Facebook came back logged out, so its jobs stop until the cookies are refreshed
 )
 # not emailed: sheet_disagrees, raised once a day per row while a row's status and the queue disagree
 POSTMARK_URL = "https://api.postmarkapp.com/email"

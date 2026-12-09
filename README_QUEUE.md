@@ -253,6 +253,8 @@ There are no job priorities. A worker claims from the tab with the fewest runnin
 
 To change one, no deploy needed: `$Q "UPDATE site_limits SET max_running = 3 WHERE site = '<site>'"`, or `INSERT INTO site_limits` to add a site, and `DELETE` to put it back to one at a time.
 
+A `max_running` of 0 pauses a site: none of its jobs are claimed, and the coordinator sets their rows to `Queued - <site> paused` (and back to `Queued` once resumed). A Facebook job whose screenshot shows Facebook's log in prompts (a `FACEBOOK PROBLEM` status) pauses `facebook.com` this way and raises an emailed `facebook_paused` alert. That job is saved as `blocked` with a blank status on its row, so sync queues the row again to wait with the rest. Refresh the Facebook cookies, then resume with `$Q "DELETE FROM site_limits WHERE site = 'facebook.com'"`: that job and the other queued Facebook rows then run by themselves.
+
 So before killing anything, check what the jobs you want are waiting for. On the coordinator:
 
 ```bash

@@ -74,6 +74,8 @@ def conn(schema):
         conn.execute("INSERT INTO organisations (name, pool) VALUES ('Test organisation', 'hms')")
         # pools aren't truncated, so undo any test's shared pool, and the migration's hms one
         conn.execute("UPDATE pools SET shared = false")
+        # site_limits isn't truncated either, so undo any test's db.pause_site (no migration adds a 0)
+        conn.execute("DELETE FROM site_limits WHERE max_running = 0")
         # the worker names the tests use, all in the hms pool
         for name in ("vm1", "vm2", "vm3", "worker41", "worker42", "glanworker1", "glanworker2"):
             conn.execute("INSERT INTO workers (name, pool) VALUES (%s, 'hms')", (name,))

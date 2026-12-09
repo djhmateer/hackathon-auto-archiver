@@ -94,6 +94,12 @@ def test_machine_and_queue_problems(conn):
     assert "- 1 alert(s) that should have been emailed are still unsent" in body
 
 
+def test_a_paused_site_is_a_problem(conn):
+    db.pause_site(conn, "facebook.com")
+    _, body = build(conn)
+    assert "- facebook.com is paused (site_limits 0), so none of its jobs run" in body
+
+
 def test_a_missing_backup_is_a_problem(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(dashboard, "BACKUP_DIR", tmp_path / "nowhere")
     _, body = build(conn)

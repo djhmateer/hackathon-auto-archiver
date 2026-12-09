@@ -210,7 +210,7 @@ class ScreenshotEnricher(Enricher):
                     if facebook_phrases_found:
                         logger.warning(f"Facebook screenshot contains warning/login phrases: {facebook_phrases_found}")
                         to_enrich.status = f"FACEBOOK PROBLEM: {', '.join(facebook_phrases_found)}"
-                        # todo think about all stop for facebook? perhaps write back to a central database to not do any more fb archving if this sock puppet has tripped
+                        # on the queue, this status pauses all Facebook jobs (QueueFeederDB.done)
                     else:
                         logger.debug(f"No Facebook phrases detected in screenshot which are: {FACEBOOK_WARNING_PHRASES}")
 
