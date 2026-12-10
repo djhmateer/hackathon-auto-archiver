@@ -7,6 +7,16 @@ from auto_archiver.core import Extractor, Enricher
 from auto_archiver.utils import url as UrlUtil
 from auto_archiver.core import Metadata
 
+# DM 10th Dec 26 - a failed Save Page Now job is tried again at night (job_queue/wayback_retry.py), unless it failed
+# for one of these, which won't pass by then: the page is gone or loops, or IA already has today's captures
+NOT_WORTH_RETRYING = {
+    "error:not-found",
+    "error:url-crawler-trap",
+    "error:too-many-daily-captures",
+    "error:bad-request",
+    "error:invalid-url-syntax",
+}
+
 
 class WaybackExtractorEnricher(Enricher, Extractor):
     """
@@ -24,6 +34,9 @@ class WaybackExtractorEnricher(Enricher, Extractor):
         # DM 29th Sep 26 - remember the failure on the orchestrator's item so the enricher step doesn't
         # resubmit the same URL straight away (IA hands back the same failed job_id, and a slow POST can cost minutes)
         item.set_context("wayback_failed", True)
+        # DM 10th Dec 26 - and the URL to try again at night, if any (result is a copy, so pass it on)
+        if result.get_context("wayback_retry"):
+            item.set_context("wayback_retry", result.get_context("wayback_retry"))
 
     def enrich(self, to_enrich: Metadata) -> bool:
         proxies = {}
@@ -79,6 +92,7 @@ class WaybackExtractorEnricher(Enricher, Extractor):
 
         if not success:
             logger.error(f"Error calling Wayback - given up after {attempt} attempts.")
+            to_enrich.set_context("wayback_retry", url)
             return False
 
         if r.status_code != 200:
@@ -99,6 +113,9 @@ class WaybackExtractorEnricher(Enricher, Extractor):
             else:
                 logger.error(em)
             to_enrich.set("wayback", em)
+            # DM 10th Dec 26 - these may pass, so the URL as sent is tried again at night (job_queue/wayback_retry.py)
+            if r.status_code in (401, 429) or r.status_code >= 500:
+                to_enrich.set_context("wayback_retry", url)
             return False
 
         # check job status
@@ -148,6 +165,9 @@ class WaybackExtractorEnricher(Enricher, Extractor):
                         logger.warning(f"Wayback cannot currently archive the URL, skipping: {r_json}")
                     else:
                         logger.warning(f"Wayback failed with {r_json}")
+                        # DM 10th Dec 26 - eg 'You need to be logged in' or a gateway timeout, which pass
+                        if r_json.get("status_ext") not in NOT_WORTH_RETRYING:
+                            to_enrich.set_context("wayback_retry", url)
                     return False
             except requests.exceptions.RequestException as e:
                 logger.info(f"Attempt {attempt} of fetching status for {url=} failed which is okay due to: {e}")

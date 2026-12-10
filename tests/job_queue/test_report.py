@@ -19,6 +19,11 @@ def fresh_backup(tmp_path, monkeypatch):
     monkeypatch.setattr(dashboard, "BACKUP_DIR", folder)
 
 
+@pytest.fixture(autouse=True)
+def wayback_retry_ran(conn):
+    db.beat(conn, "wayback-retry")
+
+
 def add_sheet(conn, gid=1, name="Sheet A", client="client1") -> int:
     sheet_id = conn.execute(
         """
@@ -152,3 +157,15 @@ def test_no_email_only_prints_and_saves(conn, tmp_path, monkeypatch, mocker):
     report.main()
     send.assert_not_called()
     assert list((tmp_path / "reports").glob("report_*.txt"))
+
+
+def test_the_wayback_retry_is_summarised_and_a_missed_run_is_a_problem(conn):
+    _, body = build(conn)
+    assert "Wayback retry (job_queue/wayback_retry.py)\n  0 accepted, 0 failed again, 0 given up, 0 still due" in body
+    assert "Wayback retry" not in body.split("Problems")[1].split("\n\n")[0]
+    conn.execute("UPDATE heartbeats SET beat_at = now() - interval '2 days' WHERE name = 'wayback-retry'")
+    _, body = build(conn)
+    assert "- The nightly Wayback retry last ran 2d" in body
+    conn.execute("DELETE FROM heartbeats WHERE name = 'wayback-retry'")
+    _, body = build(conn)
+    assert "- The nightly Wayback retry has never run" in body

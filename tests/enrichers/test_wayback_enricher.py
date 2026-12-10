@@ -232,3 +232,70 @@ def test_enrich_no_job_id_ia_refusal_is_warning(
     assert wayback_extractor_enricher.enrich(metadata) is False
     error.assert_not_called()
     warning.assert_called_once()
+
+
+# DM 10th Dec 26 - failures that may pass are flagged, so job_queue/wayback_retry.py sends the URL again at night
+@pytest.mark.parametrize("status_code, retry", [(500, True), (503, True), (429, True), (401, True), (400, False)])
+def test_enrich_post_failure_flags_a_retry_when_it_may_pass(
+    wayback_extractor_enricher, metadata, mock_is_auth_wall, mock_post_success, status_code, retry
+):
+    mock_is_auth_wall(False)
+    mock_post_success(json_data={"error": "x"}, status_code=status_code)
+    assert wayback_extractor_enricher.enrich(metadata) is False
+    assert metadata.get_context("wayback_retry") == (metadata.get_url() if retry else None)
+
+
+def test_enrich_unreachable_flags_a_retry(wayback_extractor_enricher, metadata, mock_is_auth_wall, mocker):
+    mock_is_auth_wall(False)
+    mocker.patch("requests.post", side_effect=requests.exceptions.ConnectionError("unreachable"))
+    assert wayback_extractor_enricher.enrich(metadata) is False
+    assert metadata.get_context("wayback_retry") == metadata.get_url()
+
+
+@pytest.mark.parametrize(
+    "status_json, retry",
+    [
+        ({"status": "error", "message": "You need to be logged in to use Save Page Now."}, True),
+        ({"status": "error", "status_ext": "error:gateway-timeout"}, True),
+        ({"status": "error", "status_ext": "error:blocked-url"}, False),
+        ({"status": "error", "status_ext": "error:not-found"}, False),
+        ({"status": "error", "status_ext": "error:too-many-daily-captures"}, False),
+    ],
+)
+def test_enrich_failed_save_job_flags_a_retry_unless_it_wont_pass(
+    wayback_extractor_enricher, metadata, mock_is_auth_wall, mock_post_success, mock_get_success, status_json, retry
+):
+    mock_is_auth_wall(False)
+    mock_post_success()
+    mock_get_success(status_json)
+    assert wayback_extractor_enricher.enrich(metadata) is False
+    assert metadata.get_context("wayback_retry") == (metadata.get_url() if retry else None)
+
+
+def test_enrich_blocked_url_without_job_id_is_not_retried(
+    wayback_extractor_enricher, metadata, mock_is_auth_wall, mock_post_success
+):
+    mock_is_auth_wall(False)
+    mock_post_success(json_data={"status": "error", "status_ext": "error:blocked-url"})
+    assert wayback_extractor_enricher.enrich(metadata) is False
+    assert metadata.get_context("wayback_retry") is None
+
+
+def test_download_failure_passes_the_retry_flag_to_the_job_item(
+    wayback_extractor_enricher, mock_is_auth_wall, mock_post_success
+):
+    mock_is_auth_wall(False)
+    mock_post_success(json_data={"error": "offline"}, status_code=503)
+    item = Metadata().set_url("https://example.com")
+    assert wayback_extractor_enricher.download(item) is None
+    assert item.get_context("wayback_retry") == "https://example.com"
+
+
+def test_the_retry_url_is_the_one_sent_with_a_punycode_hostname(
+    wayback_extractor_enricher, mock_is_auth_wall, mock_post_success
+):
+    mock_is_auth_wall(False)
+    mock_post_success(json_data={"error": "offline"}, status_code=503)
+    item = Metadata().set_url("https://пример.рф/page")
+    assert wayback_extractor_enricher.enrich(item) is False
+    assert item.get_context("wayback_retry") == "https://xn--e1afmkfd.xn--p1ai/page"

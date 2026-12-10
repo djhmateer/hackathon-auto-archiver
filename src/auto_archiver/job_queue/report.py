@@ -150,6 +150,12 @@ def problems(conn, jobs: list[dict], hours: int, coordinator_commit: str, coordi
         found.append(f"No database backup in {dashboard.BACKUP_DIR}")
     elif time.time() - backups[-1].stat().st_mtime > dashboard.BACKUP_LATE_SECONDS:
         found.append(f"The last database backup is from {ago(time.time() - backups[-1].stat().st_mtime)} ago")
+
+    wayback = db.get_wayback_retry_summary(conn, hours)
+    if wayback["seconds_ago"] is None:
+        found.append("The nightly Wayback retry has never run")
+    elif wayback["seconds_ago"] > dashboard.WAYBACK_RETRY_LATE_SECONDS:
+        found.append(f"The nightly Wayback retry last ran {ago(wayback['seconds_ago'])} ago")
     return found
 
 
@@ -227,6 +233,14 @@ def detail(conn, jobs: list[dict], hours: int) -> list[str]:
         ["", "client", "files", "GB"],
         [[dashboard.tab(row), row["client"] or "-", row["files"], f"{row['bytes'] / GB:.2f}"] for row in stored],
     )
+
+    wayback = db.get_wayback_retry_summary(conn, hours)
+    lines += [
+        "",
+        "Wayback retry (job_queue/wayback_retry.py)",
+        f"  {wayback['accepted']} accepted, {wayback['failed']} failed again, {wayback['given_up']} given up, "
+        f"{wayback['due']} still due",
+    ]
 
     per_hour = Counter(f"{job['finished_at']:%H}" for job in jobs)
     lines += ["", "Jobs finished per hour (UTC)", "  " + ", ".join(f"{h}h {per_hour[h]}" for h in sorted(per_hour))]

@@ -26,6 +26,7 @@ from auto_archiver.job_queue.worker_supervisor import git_commit, machine_stats
 REFRESH_SECONDS = 2
 BACKUP_DIR = Path.home() / "backups"
 BACKUP_LATE_SECONDS = 26 * 60 * 60  # nightly, plus some slack
+WAYBACK_RETRY_LATE_SECONDS = 26 * 60 * 60  # the same
 RECENT_JOBS = 5
 WAITING_JOBS = 10
 TAB_WIDTH = 40
@@ -118,6 +119,19 @@ def heartbeat(seconds_ago: int) -> str:
     return colour(RED if seconds_ago >= WORKER_QUIET_SECONDS else GREEN, f"{ago(seconds_ago)} ago")
 
 
+def wayback_retry(conn) -> str:
+    """The nightly Wayback retry (job_queue/wayback_retry.py): when it last ran, and what it did in the last 24h"""
+    w = db.get_wayback_retry_summary(conn, 24)
+    if w["seconds_ago"] is None:
+        when = colour(RED, "never run")
+    else:
+        when = colour(RED if w["seconds_ago"] > WAYBACK_RETRY_LATE_SECONDS else GREEN, f"ran {ago(w['seconds_ago'])} ago")
+    return (
+        f"Wayback retry: {when}, {w['accepted']} accepted, {w['failed']} failed again, {w['given_up']} given up "
+        f"in the last 24h, {w['due']} due"
+    )
+
+
 def header(conn, coordinator_stats: dict, pool: str = None) -> list[str]:
     now = db.now(conn)
     title = f"Auto Archiver queue{f' - pool {pool}' if pool else ''}   {now:%Y-%m-%d %H:%M:%S} UTC"
@@ -180,6 +194,9 @@ def header(conn, coordinator_stats: dict, pool: str = None) -> list[str]:
         size = f"{newest.stat().st_size / 1024 / 1024:.1f} MB"
         when = colour(RED if age > BACKUP_LATE_SECONDS else GREEN, ago(age) + " ago")
         lines.append(f"Last backup: {when}, {newest.name}, {size}")
+    # not linked to a pool, like the alerts
+    if pool is None:
+        lines.append(wayback_retry(conn))
     return lines
 
 

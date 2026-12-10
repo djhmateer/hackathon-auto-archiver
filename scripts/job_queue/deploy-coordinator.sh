@@ -1,8 +1,8 @@
 #!/bin/bash
 # Deploys main to the coordinator VM over SSH: stop, pull, sync, back up the database, migrate, start.
 # Then registers and turns on any config in CONFIGS that isn't on the queue yet.
-# Also makes sure the nightly database backup (backup-db.sh) and the morning report (job_queue/report.py) are in the
-# coordinator's crontab.
+# Also makes sure the nightly database backup (backup-db.sh), the Wayback retry (job_queue/wayback_retry.py) and the
+# morning report (job_queue/report.py) are in the coordinator's crontab.
 # Also copies the alert email settings (POSTMARK_API_TOKEN, POSTMARK_FROM_EMAIL, ALERT_EMAIL_TO) from your .env.
 # Packages come from the committed poetry.lock: run poetry update locally, test and push, never on the VM.
 #
@@ -102,6 +102,9 @@ cron_line "30 2 * * * bash $PWD/scripts/job_queue/backup-db.sh >> $HOME/backups/
 echo "== Morning report at 05:00 UTC"
 mkdir -p "$HOME/reports"
 cron_line "0 5 * * * cd $PWD && $HOME/.local/bin/poetry run python -m auto_archiver.job_queue.report >> $HOME/reports/report.log 2>&1" "auto_archiver.job_queue.report"
+
+echo "== Wayback retry at 03:00 UTC"
+cron_line "0 3 * * * cd $PWD && $HOME/.local/bin/poetry run python -m auto_archiver.job_queue.wayback_retry >> $HOME/reports/wayback_retry.log 2>&1" "auto_archiver.job_queue.wayback_retry"
 
 echo "== Migrating"
 poetry run python -m auto_archiver.job_queue.migrate

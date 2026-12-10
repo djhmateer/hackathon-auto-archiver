@@ -326,6 +326,41 @@ def get_jobs_after(conn: psycopg.Connection, job_id: int) -> list[dict]:
     ).fetchall()
 
 
+def get_wayback_retries(conn: psycopg.Connection, limit: int) -> list[dict]:
+    """Jobs whose URL is due to go to Wayback again (job_queue/wayback_retry.py), oldest first"""
+    return conn.execute(
+        """
+        SELECT j.id, j.wayback_retry_url, j.wayback_retries_left, s.config FROM jobs j JOIN sheets s ON s.id = j.sheet_id
+        WHERE j.wayback_retries_left > 0 ORDER BY j.id LIMIT %s
+        """,
+        (limit,),
+    ).fetchall()
+
+
+def set_wayback_retries_left(conn: psycopg.Connection, job_id: int, left: int | None) -> None:
+    """After the nightly Wayback retry tried the job: NULL once IA accepted it, 0 once it gave up"""
+    conn.execute(
+        "UPDATE jobs SET wayback_retries_left = %s, wayback_retried_at = now() WHERE id = %s", (left, job_id)
+    )
+
+
+def get_wayback_retry_summary(conn: psycopg.Connection, hours: int) -> dict:
+    """When the nightly Wayback retry last ran (seconds_ago, None if never), what it did in the last hours, and how
+    many URLs are still due"""
+    return conn.execute(
+        """
+        SELECT (SELECT extract(epoch FROM now() - beat_at)::int FROM heartbeats WHERE name = 'wayback-retry')
+                AS seconds_ago,
+            count(*) FILTER (WHERE wayback_retries_left IS NULL) AS accepted,
+            count(*) FILTER (WHERE wayback_retries_left > 0) AS failed,
+            count(*) FILTER (WHERE wayback_retries_left = 0) AS given_up,
+            (SELECT count(*) FROM jobs WHERE wayback_retries_left > 0) AS due
+        FROM jobs WHERE wayback_retried_at > now() - %s * interval '1 hour'
+        """,
+        (hours,),
+    ).fetchone()
+
+
 def get_running_jobs(conn: psycopg.Connection) -> list[dict]:
     return conn.execute(
         """
@@ -622,7 +657,16 @@ def mark_work_started(conn: psycopg.Connection, job_id: int, lease_token: str) -
     return True
 
 
-RESULT_COLUMNS = ("title", "archive_url", "extractor", "posted_at", "cached", "store_failures")
+RESULT_COLUMNS = (
+    "title",
+    "archive_url",
+    "extractor",
+    "posted_at",
+    "cached",
+    "store_failures",
+    "wayback_retry_url",
+    "wayback_retries_left",
+)
 FILE_COLUMNS = ("role", "key", "url", "mimetype", "bytes", "hash", "duration_seconds")
 
 

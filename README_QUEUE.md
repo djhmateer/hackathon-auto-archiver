@@ -343,9 +343,19 @@ Green is fine, yellow is worth a look, red needs action.
 
 Press `p` to show one pool at a time (each pool that has workers, eg cir, then glan, then hms), then all again. Every section then shows only that pool's workers, sheets, jobs, sites and storage, and the title names the pool. The Workers section also shows the shared pool's workers (hms), as they can work for any pool: one running another pool's job just says `busy`, with no job details, and its counts for today are only this pool's jobs. Alerts aren't linked to a pool, so the Alerts section and the unsent alerts count are left out. It's for a screenshot to send to a client without the other clients' data.
 
+### Nightly Wayback retry
+
+At 03:00 UTC, cron on the coordinator runs `job_queue/wayback_retry.py`. It sends Wayback's Save Page Now the URLs whose Wayback save failed in their job for a reason that may pass (IA unreachable, a 5xx, 429 or 401, or the save job failing other than for a missing page), on up to 3 nights, a minute apart and at most 100 a night, and logs to `~/reports/wayback_retry.log`. It only gets the Internet Archive a copy: the row and stored archive aren't changed, as they're hashed and timestamped. `deploy-coordinator.sh` adds the cron line. The dashboard (all pools only) and the morning report show when it last ran, what it did in the last 24 hours (accepted, failed again, given up) and how many URLs are still due; the report lists it as a problem if it hasn't run for over 26 hours.
+
+`jobs.wayback_retries_left` is 1 to 3 while due, 0 once it has given up, and NULL otherwise. To see what's due, on the coordinator:
+
+```bash
+psql -h localhost -U <user> -d auto_archiver -c "SELECT wayback_retries_left, count(*) FROM jobs WHERE wayback_retries_left IS NOT NULL GROUP BY 1"
+```
+
 ### Morning report
 
-At 05:00 UTC, before the workers' 05:20 reboot, cron on the coordinator runs `job_queue/report.py` over the last 24 hours. `deploy-coordinator.sh` adds the cron line. The report lists the problems first: failed jobs, jobs killed at the time limit, sites that blocked the archiver, files that couldn't be stored, alerts raised or left unsent, a backlog, unsent sheet writes, paused or unread tabs, quiet workers, workers on different code, low disk, memory or swap, and a missing backup. Then come the totals per sheet, site (with median and p95 time), worker, and storage per client, plus jobs per hour and the day's alerts.
+At 05:00 UTC, before the workers' 05:20 reboot, cron on the coordinator runs `job_queue/report.py` over the last 24 hours. `deploy-coordinator.sh` adds the cron line. The report lists the problems first: failed jobs, jobs killed at the time limit, sites that blocked the archiver, files that couldn't be stored, alerts raised or left unsent, a backlog, unsent sheet writes, paused or unread tabs, quiet workers, workers on different code, low disk, memory or swap, a missing backup, and a missed Wayback retry. Then come the totals per sheet, site (with median and p95 time), worker, and storage per client, plus jobs per hour and the day's alerts.
 
 It's emailed with the alert settings, saved to `~/reports/report_<date>.txt`, and logged to `~/reports/report.log`. It holds aggregates and job ids only, never URLs. To run it by hand, on the coordinator:
 

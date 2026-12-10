@@ -14,7 +14,7 @@ from typing import Iterator
 import psycopg
 
 from auto_archiver.core import Database, Feeder, Metadata
-from auto_archiver.job_queue import db
+from auto_archiver.job_queue import db, wayback_retry
 from auto_archiver.modules.gsheet_feeder_db.gsheet_feeder_db import build_result_cells
 from auto_archiver.utils.custom_logger import logger
 from auto_archiver.utils.misc import calculate_file_hash
@@ -49,7 +49,7 @@ def job_outcome(item: Metadata) -> str:
 
 
 def describe_result(item: Metadata, cells: dict, cached: bool) -> dict:
-    """The job's columns for the dashboard, as db.RESULT_COLUMNS"""
+    """The job's result columns, as db.RESULT_COLUMNS: for the dashboard, and the nightly Wayback retry"""
     extractor = item.status.split(": success")[0] if ": success" in (item.status or "") else None
     return {
         "title": cells.get("title"),
@@ -58,6 +58,10 @@ def describe_result(item: Metadata, cells: dict, cached: bool) -> dict:
         "posted_at": item.get_timestamp(iso=False),
         "cached": cached,
         "store_failures": len(item.get_store_failures()),
+        # the URL the Wayback enricher's save failed for, for a reason that may pass, so job_queue/wayback_retry.py
+        # tries it again
+        "wayback_retry_url": item.get_context("wayback_retry"),
+        "wayback_retries_left": wayback_retry.NIGHTS if item.get_context("wayback_retry") else None,
     }
 
 

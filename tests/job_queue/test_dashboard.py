@@ -674,3 +674,12 @@ def test_next_pool_goes_through_each_pool_then_back_to_all():
     assert dashboard.next_pool("cir", pools) == "glan"
     assert dashboard.next_pool("hms", pools) is None
     assert dashboard.next_pool("gone", pools) is None  # a pool whose workers were removed
+
+
+def test_the_wayback_retry_line_shows_its_last_run_but_not_in_a_pool_view(conn):
+    assert "Wayback retry: " + dashboard.colour(dashboard.RED, "never run") in dashboard.render(conn)
+    db.beat(conn, "wayback-retry")
+    screen = dashboard.render(conn)
+    assert "0 accepted, 0 failed again, 0 given up in the last 24h, 0 due" in screen
+    assert dashboard.colour(dashboard.RED, "never run") not in screen
+    assert "Wayback retry" not in dashboard.render(conn, pool="hms")

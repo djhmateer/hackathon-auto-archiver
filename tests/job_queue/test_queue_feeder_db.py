@@ -461,3 +461,15 @@ def test_real_child_killed_mid_job_has_its_processes_and_files_cleared(conn, run
     assert current["status"] == "failed", (tmp_path / "logs" / "console" / f"job_{job_id}.log").read_text()[-3000:]
     assert "killed" in current["error"]
     assert not (tmp_path / "tmp").exists()
+
+
+@pytest.mark.parametrize("retry_url, left", [("https://example.com/post/1", 3), (None, None)])
+def test_done_flags_a_failed_wayback_save_for_the_nightly_retry(conn, module, retry_url, left):
+    job = add_claimed_job(conn, module)
+    list(module)
+    item = Metadata().set_url(URL).success("vimeo")
+    if retry_url:
+        item.set_context("wayback_retry", retry_url)
+    module.done(item)
+    current = db.get_job(conn, job["id"])
+    assert (current["wayback_retry_url"], current["wayback_retries_left"]) == (retry_url, left)
