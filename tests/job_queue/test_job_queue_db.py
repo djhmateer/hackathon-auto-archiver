@@ -269,6 +269,56 @@ def test_oldest_job_goes_first(conn):
     assert db.claim_job(conn, "vm1")["id"] == second
 
 
+def add_priority_job(conn, sheet_id, row, domain=None) -> int:
+    job_id = db.add_job(
+        conn, sheet_id, row, f"https://example.com/post/{row}", domain or f"example{row}.com", priority=True
+    )
+    make_available(conn, job_id)
+    return job_id
+
+
+def test_a_priority_job_is_queued_as_one(conn):
+    job_id = add_priority_job(conn, add_sheet(conn), 2)
+    assert job(conn, job_id)["priority"]
+    assert [w["cells"] for w in sheet_writes(conn, job_id)] == [{"status": "Queued - priority"}]
+
+
+def test_a_priority_job_goes_ahead_of_older_jobs_and_quieter_sheets(conn):
+    busy, quiet = add_sheet(conn, gid=1), add_sheet(conn, gid=2)
+    add_job(conn, busy, row=2)
+    db.claim_job(conn, "vm1")
+    quiet_job = add_job(conn, quiet, row=3)
+    urgent = add_priority_job(conn, busy, 4)
+    assert db.claim_job(conn, "vm2")["id"] == urgent
+    assert db.claim_job(conn, "vm3")["id"] == quiet_job
+
+
+def test_a_priority_job_still_waits_for_its_site(conn):
+    sheet = add_sheet(conn)
+    running = add_job(conn, sheet, row=2, domain="vimeo.com")
+    assert db.claim_job(conn, "vm1")["id"] == running
+    add_priority_job(conn, sheet, 3, domain="vimeo.com")
+    other = add_job(conn, sheet, row=4)
+    assert db.claim_job(conn, "vm2")["id"] == other
+
+
+def test_raising_a_queued_job_puts_it_first_and_says_so(conn):
+    sheet = add_sheet(conn)
+    add_job(conn, sheet, row=2)
+    later = add_job(conn, sheet, row=3)
+    assert db.raise_priority(conn, later) is True
+    assert db.raise_priority(conn, later) is False, "already a priority job"
+    assert [w["cells"]["status"] for w in sheet_writes(conn, later)] == ["Queued", "Queued - priority"]
+    assert db.claim_job(conn, "vm1")["id"] == later
+
+
+def test_a_running_job_is_not_raised(conn):
+    job_id = add_job(conn, add_sheet(conn))
+    db.claim_job(conn, "vm1")
+    assert db.raise_priority(conn, job_id) is False
+    assert not job(conn, job_id)["priority"]
+
+
 def test_sheet_with_no_running_jobs_goes_ahead_of_a_backlog(conn):
     busy, quiet = add_sheet(conn, gid=1), add_sheet(conn, gid=2)
     busy_jobs = [add_job(conn, busy, row=row) for row in range(2, 5)]
@@ -703,6 +753,17 @@ def test_a_paused_sites_queued_rows_say_so_until_it_is_resumed(conn):
     conn.execute("DELETE FROM site_limits WHERE site = 'facebook.com'")
     assert db.mark_paused_site_rows(conn) == 1
     assert statuses(conn, paused) == ["Queued", "Queued - facebook.com paused", "Queued"]
+
+
+def test_a_paused_sites_priority_row_goes_back_to_queued_priority(conn):
+    job_id = db.add_job(conn, add_sheet(conn), 2, "https://facebook.com/post/2", "facebook.com", priority=True)
+    assert db.mark_paused_site_rows(conn) == 0, "Queued - priority is what an unpaused priority job shows"
+    db.pause_site(conn, "facebook.com")
+    db.mark_paused_site_rows(conn)
+    conn.execute("DELETE FROM site_limits WHERE site = 'facebook.com'")
+    db.mark_paused_site_rows(conn)
+    assert statuses(conn, job_id) == ["Queued - priority", "Queued - facebook.com paused", "Queued - priority"]
+    assert job(conn, job_id)["priority"]
 
 
 def test_a_paused_sites_row_already_showing_in_progress_is_left_alone(conn):

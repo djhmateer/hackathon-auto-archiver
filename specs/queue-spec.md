@@ -254,6 +254,8 @@ An entry is unwritten if both `written_at` and `discarded_at` are null.
 4. Any other status: do nothing.
 5. A queued job whose row URL has changed or gone is cancelled, and a sheet write clears `Queued`
    with `skip_url_check` set. The next cycle then adds the new URL.
+6. `Priority` (any case) counts as a blank status for rules 1 and 2, and the job is added as a priority one. On a row
+   with a queued job, it makes that job a priority one. Added 11 Dec 2026, see [priority.md](priority.md).
 
 Keep the existing valid URL and `must_have_folder_name_for_archive_to_run` checks from
 `_process_rows`. A row that fails them gets a job with status `rejected` and a sheet write for the

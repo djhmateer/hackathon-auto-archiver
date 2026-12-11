@@ -1,5 +1,5 @@
 """
-All the SQL for the job queue. See queue-spec.md
+All the SQL for the job queue. See specs/queue-spec.md
 
 Only imports psycopg and the standard library, so the coordinator, supervisor and queue_feeder_db can all use it.
 Every function takes an open connection from connect(), and anything that writes twice uses a transaction.
@@ -14,6 +14,9 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 STATUS_QUEUED = "Queued"
+# DM 11th Dec 26 - typed by a user instead of a blank status to have the row archived first (specs/priority.md)
+STATUS_PRIORITY = "Priority"
+STATUS_QUEUED_PRIORITY = f"{STATUS_QUEUED} - priority"
 STATUS_IN_PROGRESS = "Archive in progress"
 # any fixed number, for the advisory lock that makes claims take turns
 CLAIM_LOCK = 4_242_001
@@ -27,6 +30,11 @@ def in_progress_status(worker: str) -> str:
 def is_in_progress(status: str) -> bool:
     """With or without the worker's name, as rows written before it was added have none"""
     return status == STATUS_IN_PROGRESS or status.startswith(f"{STATUS_IN_PROGRESS} (")
+
+
+def is_priority(status: str) -> bool:
+    """Priority in any case, eg 'priority ' as typed"""
+    return (status or "").strip().lower() == STATUS_PRIORITY.lower()
 
 
 def is_queued(status: str) -> bool:
@@ -121,15 +129,16 @@ def pause_site(conn: psycopg.Connection, site: str) -> None:
 def mark_paused_site_rows(conn: psycopg.Connection) -> int:
     """
     Run each coordinator cycle. A queued job on a paused site (pause_site) gets eg 'Queued - facebook.com paused' on
-    its row, and once the site is resumed, the plain Queued again. Returns how many rows it changed
+    its row, and once the site is resumed, Queued again (Queued - priority for a priority job). Returns how many rows it
+    changed
     """
     return conn.execute(
         """
         INSERT INTO sheet_writes (job_id, cells)
         SELECT id, jsonb_build_object('status', wanted) FROM (
             SELECT j.id,
-                CASE WHEN l.max_running = 0 THEN %(queued)s || ' - ' || j.domain || ' paused' ELSE %(queued)s END
-                    AS wanted,
+                CASE WHEN l.max_running = 0 THEN %(queued)s || ' - ' || j.domain || ' paused'
+                     WHEN j.priority THEN %(queued_priority)s ELSE %(queued)s END AS wanted,
                 (SELECT cells->>'status' FROM sheet_writes w WHERE w.job_id = j.id AND w.cells ? 'status'
                  ORDER BY w.id DESC LIMIT 1) AS shown
             FROM jobs j LEFT JOIN site_limits l ON l.site = j.domain
@@ -137,7 +146,7 @@ def mark_paused_site_rows(conn: psycopg.Connection) -> int:
         ) queued
         WHERE shown LIKE %(queued)s || '%%' AND shown <> wanted
         """,
-        {"queued": STATUS_QUEUED},
+        {"queued": STATUS_QUEUED, "queued_priority": STATUS_QUEUED_PRIORITY},
     ).rowcount
 
 
@@ -404,25 +413,49 @@ def add_job(
     url: str,
     domain: str,
     folder: str = "",
+    priority: bool = False,
 ) -> int | None:
-    """Adds a job and its Queued status. Returns the job id, or None if the row already has an active job"""
+    """
+    Adds a job and its Queued status (Queued - priority for a priority job). Returns the job id, or None if the row
+    already has an active job
+    """
     with conn.transaction():
         job = conn.execute(
             """
-            INSERT INTO jobs (sheet_id, row_number, url, domain, folder)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO jobs (sheet_id, row_number, url, domain, folder, priority)
+            VALUES (%s, %s, %s, %s, %s, %s)
             ON CONFLICT (sheet_id, row_number) WHERE status IN ('queued', 'running') DO NOTHING
             RETURNING id
             """,
-            (sheet_id, row_number, url, domain, folder),
+            (sheet_id, row_number, url, domain, folder, priority),
         ).fetchone()
         if job is None:
             return None
         conn.execute(
             "INSERT INTO sheet_writes (job_id, cells, expected_status) VALUES (%s, %s, '')",
-            (job["id"], Jsonb({"status": STATUS_QUEUED})),
+            (job["id"], Jsonb({"status": STATUS_QUEUED_PRIORITY if priority else STATUS_QUEUED})),
         )
     return job["id"]
+
+
+def raise_priority(conn: psycopg.Connection, job_id: int) -> bool:
+    """
+    Makes a queued job a priority one, for a row whose status was changed to Priority while it waited, and writes
+    Queued - priority back. Does nothing to a job that's running, finished or already a priority one: returns whether
+    it changed it
+    """
+    with conn.transaction():
+        # the row lock waits for a claim in progress, which then makes it running
+        raised = conn.execute(
+            "UPDATE jobs SET priority = true WHERE id = %s AND status = 'queued' AND NOT priority RETURNING id",
+            (job_id,),
+        ).fetchone()
+        if raised:
+            conn.execute(
+                "INSERT INTO sheet_writes (job_id, cells) VALUES (%s, %s)",
+                (job_id, Jsonb({"status": STATUS_QUEUED_PRIORITY})),
+            )
+    return raised is not None
 
 
 def add_rejected_job(conn: psycopg.Connection, sheet_id: int, row_number: int, url: str, message: str) -> None:
@@ -557,7 +590,8 @@ IDLE_WORKER = """
 def claim_job(conn: psycopg.Connection, worker: str, git_commit: str = None) -> dict | None:
     """
     Claims the next job, or returns None if there isn't one. Only from sheets whose organisation is in this worker's
-    pool (the workers table). The sheet with the fewest running jobs for its weight goes first, then the oldest job.
+    pool (the workers table). Priority jobs go first (specs/priority.md), then the sheet with the fewest running jobs
+    for its weight, then the oldest job.
 
     A worker in a shared pool (pools.shared, eg hms) can also claim another pool's jobs when none of that pool's
     workers is idle (IDLE_WORKER). A worker that's down counts as busy. Its own pool's jobs get no priority over the
@@ -590,8 +624,10 @@ def claim_job(conn: psycopg.Connection, worker: str, git_commit: str = None) -> 
                         JOIN workers me ON me.name = %(worker)s JOIN pools p ON p.name = me.pool
                         WHERE o.pool = me.pool OR (p.shared AND NOT EXISTS ({IDLE_WORKER}))
                     )
-                ORDER BY (SELECT count(*) FROM jobs r WHERE r.sheet_id = j.sheet_id
-                          AND r.status = 'running')::float / s.weight, j.id
+                ORDER BY j.priority DESC,
+                    (SELECT count(*) FROM jobs r WHERE r.sheet_id = j.sheet_id
+                     AND r.status = 'running')::float / s.weight,
+                    j.id
                 FOR UPDATE OF j SKIP LOCKED LIMIT 1
             )
             RETURNING jobs.*, sheet.config, sheet.worksheet, sheet.spreadsheet_name

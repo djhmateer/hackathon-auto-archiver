@@ -245,6 +245,14 @@ def test_waiting_jobs_on_a_paused_site_say_so(conn):
     assert "row 2 facebook.com: " + YELLOW + "site paused" in screen
 
 
+def test_waiting_priority_jobs_are_marked(conn):
+    sheet_id = add_sheet(conn)
+    job_id = db.add_job(conn, sheet_id, 2, "https://facebook.com/post/2", "facebook.com", priority=True)
+    db.beat(conn, "worker-supervisor-vm1")
+    db.pause_site(conn, "facebook.com")
+    assert f"job {job_id} (priority) " in "\n".join(dashboard.waiting(conn))
+
+
 def test_waiting_jobs_on_a_paused_sheet_show_its_setup_error(conn):
     sheet_id = add_sheet(conn)
     add_job(conn, sheet_id, 2, "site1.com")

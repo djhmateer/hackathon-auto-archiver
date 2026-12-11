@@ -40,7 +40,7 @@ A coordinator service and a Postgres database run on their own VM. Each worker V
 
 Code: `src/auto_archiver/job_queue/`, `src/auto_archiver/modules/queue_feeder_db/` and `scripts/job_queue/`.
 
-The design is in [queue-spec.md](queue-spec.md). Setup, deployment and operations are in [README_QUEUE.md](README_QUEUE.md).
+The design is in [specs/queue-spec.md](specs/queue-spec.md). Setup, deployment and operations are in [README_QUEUE.md](README_QUEUE.md).
 
 ## Feature 2: Distressing image analyser
 

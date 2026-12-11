@@ -65,7 +65,8 @@ def table(headers: list[str], rows: list[list]) -> list[str]:
 def finished_jobs(conn, hours: int) -> list[dict]:
     return conn.execute(
         """
-        SELECT j.id, j.status, j.domain, j.worker, j.started_at, j.finished_at, j.error, j.store_failures,
+        SELECT j.id, j.status, j.domain, j.worker, j.added_at, j.started_at, j.finished_at, j.error, j.store_failures,
+            j.priority,
             s.spreadsheet_name, s.worksheet, w.cells->>'status' AS sheet_status
         FROM jobs j JOIN sheets s ON s.id = j.sheet_id
         LEFT JOIN LATERAL (
@@ -241,6 +242,25 @@ def detail(conn, jobs: list[dict], hours: int) -> list[str]:
         f"  {wayback['accepted']} accepted, {wayback['failed']} failed again, {wayback['given_up']} given up, "
         f"{wayback['due']} still due",
     ]
+
+    # DM 11th Dec 26 - shows whether marking rows Priority helps, and whether a sheet marks everything
+    priority = [job for job in jobs if job["priority"]]
+    lines += ["", "Priority jobs (waited: from added to first claimed)"]
+    if not priority:
+        lines.append("  none")
+    else:
+        lines += table(
+            ["", "job", "waited", "outcome"],
+            [
+                [
+                    dashboard.tab(job),
+                    job["id"],
+                    ago((job["started_at"] - job["added_at"]).total_seconds()) if job["started_at"] else "?",
+                    outcome(job),
+                ]
+                for job in priority
+            ],
+        )
 
     per_hour = Counter(f"{job['finished_at']:%H}" for job in jobs)
     lines += ["", "Jobs finished per hour (UTC)", "  " + ", ".join(f"{h}h {per_hour[h]}" for h in sorted(per_hour))]

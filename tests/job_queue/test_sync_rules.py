@@ -1,6 +1,8 @@
 """The sync rules, with no network or database"""
 
-from auto_archiver.job_queue.sync import ADD, ALERT, CANCEL, REJECT, Row, RowState, decide, tab_folder
+import pytest
+
+from auto_archiver.job_queue.sync import ADD, ALERT, CANCEL, PRIORITY, REJECT, Row, RowState, decide, tab_folder
 
 URL = "https://example.com/post/1"
 
@@ -139,3 +141,46 @@ def test_folder_matches_the_feeder():
 def test_add_carries_the_folder():
     action = decide([Row(2, URL, folder="My Folder")], {}, "My Sheet", "Tab 1", True)[0]
     assert action.folder == "my-folder/my-sheet/tab-1"
+
+
+# rule 6: Priority
+
+
+@pytest.mark.parametrize("status", ["Priority", "priority", " PRIORITY "])
+def test_priority_row_gets_a_priority_job(status):
+    action = decide([Row(2, URL, status=status)], {})[0]
+    assert (action.kind, action.url, action.priority) == (ADD, URL, True)
+
+
+def test_blank_row_gets_a_job_without_priority():
+    assert decide([Row(2, URL)], {})[0].priority is False
+
+
+@pytest.mark.parametrize("status", ["high priority", "urgent", "Queued - priority"])
+def test_other_words_are_not_priority(status):
+    assert all(a.kind != ADD and a.kind != PRIORITY for a in decide([Row(2, URL, status=status)], {}))
+
+
+def test_priority_row_still_gets_the_feeders_checks():
+    assert kinds(decide([Row(2, "not a url", status="Priority")], {})) == [REJECT]
+
+
+def test_priority_typed_over_a_queued_job_raises_it():
+    actions = decide([Row(2, URL, status="Priority")], {2: RowState(job_id=7, job_status="queued", job_url=URL)})
+    assert [(a.kind, a.row, a.job_id) for a in actions] == [(PRIORITY, 2, 7)]
+
+
+def test_priority_typed_over_a_running_job_is_left_alone():
+    assert decide([Row(2, URL, status="Priority")], {2: RowState(job_id=7, job_status="running", job_url=URL)}) == []
+
+
+def test_priority_row_with_an_unwritten_result_is_left_alone():
+    assert decide([Row(2, URL, status="Priority")], {2: RowState(has_unwritten=True)}) == []
+
+
+def test_priority_row_whose_queued_job_has_another_url_is_cancelled_first():
+    actions = decide(
+        [Row(2, "https://example.com/other", status="Priority")],
+        {2: RowState(job_id=7, job_status="queued", job_url=URL)},
+    )
+    assert kinds(actions) == [CANCEL]

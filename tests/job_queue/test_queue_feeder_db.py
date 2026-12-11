@@ -25,7 +25,7 @@ def module(conn, monkeypatch, database_url):
     return feeder
 
 
-def add_claimed_job(conn, module, folder="", url=URL, domain="example.com"):
+def add_claimed_job(conn, module, folder="", url=URL, domain="example.com", priority=False):
     sheet = conn.execute(
         """
         INSERT INTO sheets (spreadsheet_id, worksheet_gid, worksheet, config, enabled)
@@ -33,7 +33,7 @@ def add_claimed_job(conn, module, folder="", url=URL, domain="example.com"):
         """,
         (CONFIG,),
     ).fetchone()["id"]
-    job_id = db.add_job(conn, sheet, 2, url, domain, folder)
+    job_id = db.add_job(conn, sheet, 2, url, domain, folder, priority)
     conn.execute("UPDATE jobs SET available_at = now() - interval '1 minute' WHERE id = %s", (job_id,))
     job = db.claim_job(conn, "vm1")
     module.job_id, module.lease_token = job_id, str(job["lease_token"])
@@ -95,6 +95,7 @@ def test_done_saves_the_result_cells(conn, module, caplog):
         (None, ["screenshot blocked by site"], 0, "nothing_archived"),
         (None, [], 0, "nothing_archived"),
         ("wacz", ["site returned HTTP 404"], 0, "nothing_archived"),
+        ("wacz", ["Instagram says the page isn't available"], 0, "nothing_archived"),
     ],
 )
 def test_job_outcome(extractor, notes, store_failures, outcome):
@@ -145,8 +146,8 @@ def test_no_alert_for_other_sites_or_blocks(conn, module, url, note):
 FACEBOOK_URL = "https://www.facebook.com/<page>/posts/1"
 
 
-def finish_facebook(conn, module, status):
-    job = add_claimed_job(conn, module, url=FACEBOOK_URL, domain="facebook.com")
+def finish_facebook(conn, module, status, priority=False):
+    job = add_claimed_job(conn, module, url=FACEBOOK_URL, domain="facebook.com", priority=priority)
     list(module)
     item = Metadata().set_url(FACEBOOK_URL)
     item.status = status
@@ -178,6 +179,12 @@ def test_a_logged_out_facebook_job_pauses_facebook_clears_its_status_and_raises_
     conn.execute("UPDATE jobs SET available_at = now() - interval '1 minute'")
     assert db.claim_job(conn, "vm2")["id"] == other
     assert db.claim_job(conn, "vm3") is None
+
+
+def test_a_logged_out_priority_facebook_job_puts_priority_back_on_its_row(conn, module):
+    # so sync queues it again as a priority job
+    job = finish_facebook(conn, module, "FACEBOOK PROBLEM: create new account, forgotten password", priority=True)
+    assert db.get_last_cells(conn, job["id"]) == {"status": "Priority"}
 
 
 def test_a_facebook_job_that_worked_pauses_nothing(conn, module):

@@ -1,5 +1,5 @@
 """
-Coordinator: runs the sheet sync, sheet writer, cleanup and alert emails in turn, on one thread. See queue-spec.md
+Coordinator: runs the sheet sync, sheet writer, cleanup and alert emails in turn, on one thread. See specs/queue-spec.md
 
 Each step has its own try/except, and Sheets calls have timeouts, so one failing or slow step can't stop the others.
 

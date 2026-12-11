@@ -1,5 +1,5 @@
 """
-Sheet sync: reads the sheets and works out which rows need a job. See queue-spec.md
+Sheet sync: reads the sheets and works out which rows need a job. See specs/queue-spec.md
 
 decide() holds the sync rules with no network or database. They run on each tab with sheets.enabled on, adding jobs
 and sheet writes. A tab that's off isn't read, eg a test spreadsheet turned off with `sync disable`.
@@ -54,6 +54,7 @@ ADD = "add"
 REJECT = "reject"
 CANCEL = "cancel"
 ALERT = "alert"
+PRIORITY = "priority"  # make a row's queued job a priority one
 
 
 @dataclass
@@ -86,6 +87,7 @@ class Action:
     folder: str = ""
     message: str = None
     job_id: int = None
+    priority: bool = False
 
 
 # what was last logged for each key, so a line that's the same every cycle is only logged when it changes
@@ -134,8 +136,15 @@ def decide(
             continue
 
         blocked = state.job_status is not None or state.has_unwritten
+        # DM 11th Dec 26 - Priority is a blank status that also puts the job first (specs/priority.md)
+        priority = db.is_priority(row.status)
 
-        if row.status in ("", None):
+        # rule 6: Priority typed over a waiting job's Queued. Does nothing if it's already a priority job
+        if priority and state.job_status == "queued":
+            actions.append(Action(PRIORITY, row.number, job_id=state.job_id))
+            continue
+
+        if row.status in ("", None) or priority:
             # rule 2, and rule 1's check for a result written while the sheet was being read
             if blocked or state.written_since_snapshot:
                 continue
@@ -147,7 +156,11 @@ def decide(
             else:
                 folder = tab_folder(row.folder, spreadsheet_name, tab_title, use_sheet_names)
                 # the site, not the hostname, as the queue runs one job per site at a time
-                actions.append(Action(ADD, row.number, row.url, domain=site_for_hostname(hostname), folder=folder))
+                actions.append(
+                    Action(
+                        ADD, row.number, row.url, domain=site_for_hostname(hostname), folder=folder, priority=priority
+                    )
+                )
         elif (db.is_queued(row.status) or db.is_in_progress(row.status)) and not blocked:
             # rule 3, unless the job's last write came after this read, so the row has already moved on
             if state.written_since_snapshot:
@@ -376,11 +389,13 @@ def live_tab(
         rows, states, spreadsheet_name, tab_title, settings["use_sheet_names"], settings["must_have_folder"]
     ):
         if action.kind == ADD:
-            db.add_job(conn, sheet_id, action.row, action.url, action.domain, action.folder)
+            db.add_job(conn, sheet_id, action.row, action.url, action.domain, action.folder, action.priority)
         elif action.kind == REJECT:
             db.add_rejected_job(conn, sheet_id, action.row, action.url, action.message)
         elif action.kind == CANCEL:
             db.cancel_job(conn, action.job_id)
+        elif action.kind == PRIORITY:
+            db.raise_priority(conn, action.job_id)
         elif action.kind == ALERT:
             db.add_alert_once(conn, "sheet_disagrees", f"Sheet {sheet_id} row {action.row}: {action.message}")
 

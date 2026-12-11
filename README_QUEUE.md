@@ -1,6 +1,6 @@
 # Job queue: operations guide
 
-How to install, run, deploy and operate the Postgres job queue. The design, and the reasoning behind it, are in [queue-spec.md](queue-spec.md).
+How to install, run, deploy and operate the Postgres job queue. The design, and the reasoning behind it, are in [specs/queue-spec.md](specs/queue-spec.md).
 
 ## Contents
 
@@ -244,7 +244,9 @@ $Q "UPDATE workers SET pool = '<pool>' WHERE name = '<worker_hostname>'"   # to 
 
 ## Prioritising jobs
 
-There are no job priorities. A worker claims from the tab with the fewest running jobs for its weight first, then the oldest job (lowest id). It skips a job whose site (`jobs.domain`) already has a job running, so no site runs more than one at a time, unless the site is in the `site_limits` table (`site`, `max_running`):
+A sheet user can mark a row as urgent by typing `Priority` (any case) in its status column instead of leaving it blank, or in place of `Queued` while its job waits. The row then shows `Queued - priority`, and its job (`jobs.priority`) is claimed before every job that isn't a priority, while still waiting for its site's slot and its pool's workers. It keeps its priority through retries and site pauses. There's no way to take it off: delete the URL and paste it again. See [specs/priority.md](specs/priority.md).
+
+Otherwise a worker claims from the tab with the fewest running jobs for its weight first, then the oldest job (lowest id). It skips a job whose site (`jobs.domain`) already has a job running, so no site runs more than one at a time, unless the site is in the `site_limits` table (`site`, `max_running`):
 
 - `drive.google.com` and `docs.google.com`: 100, more than there are workers, so no limit, as their jobs use no cookies. Each is its own site rather than `google.com` (`OWN_SITES` in `utils/url.py`), so `www.google.com` (eg Search and Maps) still runs one at a time.
 - `instagram.com`: 3, so a long profile job doesn't hold back every post (2 until 7 Dec 2026, raised to clear bulk pastes faster). Each job's WACZ crawl uses the logged-in `profile.tar.gz`, so if crawls start coming back logged out, put it back to 2.

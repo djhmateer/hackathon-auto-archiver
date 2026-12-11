@@ -1,5 +1,6 @@
 """
-Sheet writer: sends the waiting sheet writes to the sheets, and is the only part that writes to them. See queue-spec.md
+Sheet writer: sends the waiting sheet writes to the sheets, and is the only part that writes to them.
+See specs/queue-spec.md
 
 Only each job's latest entry is sent, as it holds the row's current status. Before writing, it re-reads the row's
 URL: if the URL has changed, the rows have moved, so it drops the job's entries rather than write to the wrong row.

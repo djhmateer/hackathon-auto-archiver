@@ -1,6 +1,6 @@
 """
 Emails the admin alerts that need acting on, through Postmark, from the coordinator. Other kinds of alert stay
-unsent, for the daily digest in queue-spec.md.
+unsent, for the daily digest in specs/queue-spec.md.
 
 Needs these lines in the coordinator's .env:
     POSTMARK_API_TOKEN=<server token>

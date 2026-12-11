@@ -23,6 +23,9 @@ from auto_archiver.modules.screenshot_enricher.screenshot_enricher import check_
 
 LOGIN_PAGE_TITLE = re.compile(r"\b(log ?in|sign ?in)\b", re.IGNORECASE)
 NOTIFICATION_COUNT_PREFIX = re.compile(r"^\(\d+\)\s*")
+# DM 11th Dec 26 - Instagram serves a removed (or private) post as an ordinary page saying so, so a crawl of it looked
+# like an archive of the post ('wacz: success', 4 rows Nov-Dec 26, each after the API extractor had a 404)
+INSTAGRAM_UNAVAILABLE = "Sorry, this page isn't available."
 # DM 1st Oct 26 - browsertrix-crawler warnings that show up on most failed (and successful) crawls, so say nothing
 # about why the crawl failed - kept out of the one-line failure reason the dashboard shows
 CRAWLER_NOISE_MESSAGE = re.compile(r"^(ioredis error|Waiting for redis\b|Page date missing\b)")
@@ -123,6 +126,11 @@ class WaczExtractorEnricher(Enricher, Extractor):
         result = Metadata()
         result.merge(item)
         if self.enrich(result):
+            host = urlparse(item.get_url()).hostname or ""
+            on_instagram = host == "instagram.com" or host.endswith(".instagram.com")  # not cdninstagram.com
+            if on_instagram and INSTAGRAM_UNAVAILABLE in (result.get("content") or ""):
+                logger.warning(f"WACZ of {item.get_url()} is of Instagram's page saying it isn't available")
+                result.add_status_note("Instagram says the page isn't available")
             return result.success("wacz")
         # DM 1st Oct 26 - remember the failure on the orchestrator's item so the enricher step doesn't
         # rerun the same crawl straight away (it fails the same way, and costs 35-70s)

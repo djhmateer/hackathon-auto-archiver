@@ -169,3 +169,21 @@ def test_the_wayback_retry_is_summarised_and_a_missed_run_is_a_problem(conn):
     conn.execute("DELETE FROM heartbeats WHERE name = 'wayback-retry'")
     _, body = build(conn)
     assert "- The nightly Wayback retry has never run" in body
+
+
+def test_priority_jobs_are_listed_with_their_wait(conn):
+    sheet_id = add_sheet(conn)
+    run_job(conn, sheet_id, 2, "site1.com")
+    job_id = run_job(conn, sheet_id, 3, "site2.com")
+    conn.execute(
+        "UPDATE jobs SET priority = true, added_at = started_at - interval '5 minutes' WHERE id = %s", (job_id,)
+    )
+    lines = build(conn)[1].splitlines()
+    section = lines[lines.index("Priority jobs (waited: from added to first claimed)") + 1 :]
+    assert section[1].split() == ["Sheet", "A/tab1", str(job_id), "5m", "done"]
+    assert len([line for line in section if line.startswith("  Sheet A")]) == 1, "only the priority job"
+
+
+def test_no_priority_jobs_says_none(conn):
+    lines = build(conn)[1].splitlines()
+    assert lines[lines.index("Priority jobs (waited: from added to first claimed)") + 1] == "  none"

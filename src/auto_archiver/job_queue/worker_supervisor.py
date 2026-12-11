@@ -1,5 +1,6 @@
 """
-Supervisor: one per worker VM. It claims one job at a time and runs the archiver as a child process. See queue-spec.md
+Supervisor: one per worker VM. It claims one job at a time and runs the archiver as a child process.
+See specs/queue-spec.md
 
 It checks the job every few seconds. Nothing here needs Postgres to keep a job running: if it's unreachable, the job
 carries on and its result waits for it to come back.

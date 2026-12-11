@@ -37,7 +37,8 @@ def job_outcome(item: Metadata) -> str:
     is built from: success, partial (archived, with a known issue noted), blocked or nothing_archived
     """
     notes = item.get_status_notes()
-    if any(note.startswith("site returned HTTP") for note in notes):
+    # the WACZ is of the page the site showed instead, eg a 404 or Instagram's page saying the post isn't available
+    if any(note.startswith(("site returned HTTP", "Instagram says the page isn't available")) for note in notes):
         return "nothing_archived"
     if not item.is_success():
         # not 'screenshot blocked by site', as that's only the screenshot
@@ -176,7 +177,9 @@ class QueueFeederDB(Feeder, Database):
             error = f"{self.job['domain']} paused: {cells['status']}"
             self._pause_facebook(error)
             # a blank status, so sync queues the row again, to wait with the rest until Facebook is resumed
-            self._finish("done", {"status": ""}, error=error, result=result, files=files, outcome="blocked")
+            # DM 11th Dec 26 - or Priority for a priority job, so the new job is one too
+            status = db.STATUS_PRIORITY if self.job.get("priority") else ""
+            self._finish("done", {"status": status}, error=error, result=result, files=files, outcome="blocked")
             return
         self._finish("done", cells, result=result, files=files, outcome=job_outcome(item))
         self._alert_if_blocked(cells["status"])

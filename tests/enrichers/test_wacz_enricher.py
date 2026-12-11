@@ -839,6 +839,37 @@ def test_blocked_seed_page_noted_in_status(wacz_enricher, mocker, tmp_path, stat
 
 
 @pytest.mark.parametrize(
+    "url,content,notes",
+    [
+        (
+            "https://www.instagram.com/reel/ABC123/",
+            "Instagram\nSorry, this page isn't available.\nThe link you followed",
+            ["Instagram says the page isn't available"],
+        ),
+        ("https://www.instagram.com/reel/ABC123/", "a caption", []),
+        (
+            "https://instagram.com/p/ABC123/",
+            "Sorry, this page isn't available.",
+            ["Instagram says the page isn't available"],
+        ),
+        ("https://example.com/", "Sorry, this page isn't available.", []),
+        ("https://scontent.cdninstagram.com/v/1.jpg", "Sorry, this page isn't available.", []),
+    ],
+)
+def test_instagram_unavailable_page_noted_in_status(wacz_enricher, mocker, url, content, notes) -> None:
+    def crawled(to_enrich):
+        to_enrich.set_content(content)
+        return True
+
+    mocker.patch.object(wacz_enricher, "enrich", side_effect=crawled)
+
+    result = wacz_enricher.download(Metadata().set_url(url))
+
+    assert result.status == "wacz: success"
+    assert result.get_status_notes() == notes
+
+
+@pytest.mark.parametrize(
     "status,notes",
     [
         (429, ["blocked by site - HTTP 429 - please requeue"]),
