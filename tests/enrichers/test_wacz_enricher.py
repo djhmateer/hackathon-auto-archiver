@@ -900,6 +900,34 @@ def test_download_failure_keeps_blocked_note(wacz_enricher, mocker, tmp_path, st
     assert metadata.get_status_notes() == notes
 
 
+@pytest.mark.parametrize(
+    "status,notes",
+    [
+        (429, ["blocked by site - HTTP 429 - please requeue"]),
+        (503, ["blocked by site - HTTP 503 - please requeue"]),
+        (404, []),  # eg a deleted post: not a block
+    ],
+)
+def test_empty_non_200_response_rate_limit_keeps_blocked_note(wacz_enricher, mocker, status, notes) -> None:
+    """a 429 on the first load isn't retried by the crawler, eg Instagram post pages"""
+    import json
+    import subprocess
+
+    empty = {
+        "logLevel": "warn",
+        "message": "Page is an empty non-200 response, not retrying",
+        "details": {"url": "https://example.com", "status": status},
+    }
+    stdout = "\n".join(
+        [json.dumps(empty), '{"logLevel":"error","message":"Crawl failed, no pages crawled successfully","details":{}}']
+    )
+    mocker.patch("subprocess.run", side_effect=subprocess.CalledProcessError(9, ["docker"], output=stdout, stderr=""))
+    metadata = Metadata().set_url("https://example.com")
+
+    assert wacz_enricher.download(metadata) is None
+    assert metadata.get_status_notes() == notes
+
+
 BBC_ARTICLE_URL = "https://www.bbc.co.uk/news/articles/c8ryekj1m1do"
 BBC_ARTICLE_IMAGE = "7acf2e90-73d2-11f0-8b59-b1bcdd5e637e"
 BBC_OTHER_STORY_IMAGE = "dcf8e630-cd16-11f1-bc2e-018d645d8d21"

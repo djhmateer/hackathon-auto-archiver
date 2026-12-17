@@ -173,10 +173,10 @@ class QueueFeederDB(Feeder, Database):
             # the stats are extra: losing them mustn't lose the archive's result
             logger.error(f"Couldn't work out the archive's stats, saving the result without them: {e}")
             result, files = None, ()
-        if (item.status or "").startswith("FACEBOOK PROBLEM"):
+        if pause := self._pause_reason(item):
             error = f"{self.job['domain']} paused: {cells['status']}"
-            self._pause_facebook(error)
-            # a blank status, so sync queues the row again, to wait with the rest until Facebook is resumed
+            self._pause_site(*pause, error)
+            # a blank status, so sync queues the row again, to wait with the rest until the site is resumed
             # DM 11th Dec 26 - or Priority for a priority job, so the new job is one too
             status = db.STATUS_PRIORITY if self.job.get("priority") else ""
             self._finish("done", {"status": status}, error=error, result=result, files=files, outcome="blocked")
@@ -184,28 +184,41 @@ class QueueFeederDB(Feeder, Database):
         self._finish("done", cells, result=result, files=files, outcome=job_outcome(item))
         self._alert_if_blocked(cells["status"])
 
-    def _pause_facebook(self, reason: str) -> None:
+    def _pause_reason(self, item: Metadata) -> tuple[str, str, str] | None:
+        """Why this job's site should stop being claimed, as (alert kind, what happened, what to do), or None"""
+        if (item.status or "").startswith("FACEBOOK PROBLEM"):
+            return "facebook_paused", "came back logged out", "Refresh the Facebook cookies"
+        # more requests to a rate limited Instagram would put the WACZ crawl's logged in account at risk
+        rate_limited = any("please requeue" in note for note in item.get_status_notes())
+        if rate_limited and self.job["domain"] == "instagram.com":
+            return "instagram_paused", "was rate limited", "Wait a day or so for the rate limit to lift"
+        return None
+
+    def _pause_site(self, kind: str, what_happened: str, what_to_do: str, reason: str) -> None:
         """
         DM 9th Dec 26 - a FACEBOOK PROBLEM status (the screenshot enricher saw Facebook's log in prompts) means the
-        Facebook cookies need refreshing, and every Facebook job until then comes back logged out. So stop claiming
-        them (site_limits 0) and email the admin, who resumes them by deleting the site_limits row. done() then clears
-        the row's status, so it's queued again with the rest, which the coordinator marks as paused
+        Facebook cookies need refreshing, and every Facebook job until then comes back logged out.
+        DM 17th Dec 26 - and once Instagram rate limits the WACZ crawl's account, every post page gets a 429 until it
+        lifts, and more requests risk the account.
+        So stop claiming the site's jobs (site_limits 0) and email the admin, who resumes them by deleting the
+        site_limits row. done() then clears the row's status, so it's queued again with the rest, which the
+        coordinator marks as paused
         """
         site = self.job["domain"]
         tab = db.describe_tab(self.job["spreadsheet_name"], self.job["worksheet"])
         message = (
-            f"{site} jobs paused: {tab} row {self.job['row_number']} came back logged out\n\n"
-            f"Refresh the Facebook cookies, then resume with, on the coordinator:\n"
+            f"{site} jobs paused: {tab} row {self.job['row_number']} {what_happened}\n\n"
+            f"{what_to_do}, then resume with, on the coordinator:\n"
             f"    DELETE FROM site_limits WHERE site = '{site}';\n"
-            f"This row and the other queued {site} rows then run again by themselves.\n\n"
+            f"This row and the other queued {site} rows then run again by themselves, one at a time.\n\n"
             f"URL: {self.job['url']}\nJob: {self.job_id}, {reason}"
         )
-        logger.warning(f"Pausing {site} jobs and clearing this row's status, as it came back logged out")
+        logger.warning(f"Pausing {site} jobs and clearing this row's status, as it {what_happened}")
 
         def pause(conn):
             with conn.transaction():
                 db.pause_site(conn, site)
-                db.add_alert(conn, "facebook_paused", message)
+                db.add_alert(conn, kind, message)
 
         self._with_database(pause)
 

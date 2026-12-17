@@ -174,7 +174,9 @@ Both scripts install Python packages exactly as pinned in the committed `poetry.
 ### Coordinator
 
 ```bash
+sudo systemctl stop aa-coordinator
 bash scripts/job_queue/deploy-coordinator.sh                         # stop, pull, sync packages, back up, migrate, start
+sudo systemctl start aa-coordinator
 ```
 
 Before stopping the coordinator, it also copies the three alert email settings from your `.env` into the coordinator's `.env`, replacing any older copies. It keeps the coordinator's own `AA_DATABASE_URL`, and stops if any of the three is missing from your `.env`. It never prints their values.
@@ -256,6 +258,8 @@ Otherwise a worker claims from the tab with the fewest running jobs for its weig
 To change one, no deploy needed: `$Q "UPDATE site_limits SET max_running = 3 WHERE site = '<site>'"`, or `INSERT INTO site_limits` to add a site, and `DELETE` to put it back to one at a time.
 
 A `max_running` of 0 pauses a site: none of its jobs are claimed, and the coordinator sets their rows to `Queued - <site> paused` (and back to `Queued` once resumed). A Facebook job whose screenshot shows Facebook's log in prompts (a `FACEBOOK PROBLEM` status) pauses `facebook.com` this way and raises an emailed `facebook_paused` alert. That job is saved as `blocked` with a blank status on its row, so sync queues the row again to wait with the rest. Refresh the Facebook cookies, then resume with `$Q "DELETE FROM site_limits WHERE site = 'facebook.com'"`: that job and the other queued Facebook rows then run by themselves.
+
+An Instagram job whose WACZ crawl was rate limited (a `blocked by site - HTTP 429 - please requeue` note) pauses `instagram.com` the same way, with an emailed `instagram_paused` alert, as more requests risk the crawl's account. Wait a day or so, then resume with `$Q "DELETE FROM site_limits WHERE site = 'instagram.com'"`, which runs Instagram jobs one at a time.
 
 So before killing anything, check what the jobs you want are waiting for. On the coordinator:
 

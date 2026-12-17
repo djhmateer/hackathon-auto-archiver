@@ -194,6 +194,54 @@ def test_a_facebook_job_that_worked_pauses_nothing(conn, module):
     assert conn.execute("SELECT * FROM admin_alerts").fetchall() == []
 
 
+INSTAGRAM_URL = "https://www.instagram.com/p/<post_id>/"
+RATE_LIMITED = "blocked by site - HTTP 429 - please requeue"
+
+
+def finish_with_note(conn, module, url, domain, note):
+    job = add_claimed_job(conn, module, url=url, domain=domain)
+    list(module)
+    item = Metadata().set_url(url)
+    item.status = "insta post: success"
+    if note:
+        item.add_status_note(note)
+    module.done(item)
+    return job
+
+
+def test_a_rate_limited_instagram_job_pauses_instagram_clears_its_status_and_raises_an_alert(conn, module):
+    job = finish_with_note(conn, module, INSTAGRAM_URL, "instagram.com", RATE_LIMITED)
+    limit = conn.execute("SELECT max_running FROM site_limits WHERE site = 'instagram.com'").fetchone()
+    assert limit["max_running"] == 0
+    alerts = conn.execute("SELECT kind, message FROM admin_alerts").fetchall()
+    assert [a["kind"] for a in alerts] == ["instagram_paused"]
+    first_line, rest = alerts[0]["message"].split("\n", 1)
+    assert first_line == "instagram.com jobs paused: tab tab1 row 2 was rate limited"
+    assert "DELETE FROM site_limits WHERE site = 'instagram.com';" in rest
+
+    current = db.get_job(conn, job["id"])
+    assert (current["status"], current["outcome"]) == ("done", "blocked")
+    assert current["error"] == f"instagram.com paused: insta post: success ({RATE_LIMITED})"
+    assert db.get_last_cells(conn, job["id"]) == {"status": ""}
+
+
+@pytest.mark.parametrize(
+    "url, domain, note",
+    [
+        # another site's rate limit
+        (URL, "example.com", RATE_LIMITED),
+        # an Instagram job that worked, or was blocked in a way a pause won't help
+        (INSTAGRAM_URL, "instagram.com", None),
+        (INSTAGRAM_URL, "instagram.com", "blocked by site - HTTP 403"),
+    ],
+)
+def test_no_pause_for_other_sites_or_notes(conn, module, url, domain, note):
+    job = finish_with_note(conn, module, url, domain, note)
+    assert db.get_last_cells(conn, job["id"])["status"] != ""
+    assert conn.execute("SELECT * FROM site_limits WHERE max_running = 0").fetchall() == []
+    assert conn.execute("SELECT * FROM admin_alerts WHERE kind = 'instagram_paused'").fetchall() == []
+
+
 def test_done_saves_the_stats_and_each_file(conn, module, tmp_path):
     job = add_claimed_job(conn, module)
     list(module)

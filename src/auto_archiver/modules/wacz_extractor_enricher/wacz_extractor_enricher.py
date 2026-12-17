@@ -367,14 +367,25 @@ class WaczExtractorEnricher(Enricher, Extractor):
 
     @staticmethod
     def _crawler_rate_limited_status(stdout: str | None, stderr: str | None) -> int | None:
-        """HTTP status of the page browsertrix-crawler retried as rate limited (eg 429, or 200 for a bot check page), or None."""
+        """
+        HTTP status of the page browsertrix-crawler found rate limited (eg 429, or 200 for a bot check page), or None.
+        Either retried as rate limited, or a 429/503 with an empty body, which the crawler doesn't retry
+        """
         for line in f"{stdout or ''}\n{stderr or ''}".splitlines():
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(entry, dict) and str(entry.get("message")).startswith("Page possibly rate limited"):
+            if not isinstance(entry, dict):
+                continue
+            message = str(entry.get("message"))
+            if message.startswith("Page possibly rate limited"):
                 return int((entry.get("details") or {}).get("status") or 0)
+            # DM 17th Dec 26 - how Instagram's post pages came back from 16th Dec, so those rows said success
+            if message.startswith("Page is an empty non-200 response"):
+                status = (entry.get("details") or {}).get("status")
+                if status in (429, 503):
+                    return status
         return None
 
     @staticmethod
