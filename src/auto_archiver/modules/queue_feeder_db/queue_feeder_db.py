@@ -200,8 +200,8 @@ class QueueFeederDB(Feeder, Database):
         Facebook cookies need refreshing, and every Facebook job until then comes back logged out.
         DM 17th Dec 26 - and once Instagram rate limits the WACZ crawl's account, every post page gets a 429 until it
         lifts, and more requests risk the account.
-        So stop claiming the site's jobs (site_limits 0) and email the admin, who resumes them by deleting the
-        site_limits row. done() then clears the row's status, so it's queued again with the rest, which the
+        So stop claiming the site's jobs (site_limits 0) and email the admin, who resumes them by setting the limit
+        back above 0. done() then clears the row's status, so it's queued again with the rest, which the
         coordinator marks as paused
         """
         site = self.job["domain"]
@@ -209,7 +209,7 @@ class QueueFeederDB(Feeder, Database):
         message = (
             f"{site} jobs paused: {tab} row {self.job['row_number']} {what_happened}\n\n"
             f"{what_to_do}, then resume with, on the coordinator:\n"
-            f"    DELETE FROM site_limits WHERE site = '{site}';\n"
+            f"    UPDATE site_limits SET max_running = 1 WHERE site = '{site}';\n"
             f"This row and the other queued {site} rows then run again by themselves, one at a time.\n\n"
             f"URL: {self.job['url']}\nJob: {self.job_id}, {reason}"
         )

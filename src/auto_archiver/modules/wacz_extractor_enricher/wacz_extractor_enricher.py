@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 from collections import Counter
+import glob
 import jsonlines
 import mimetypes
 import os
@@ -26,6 +27,9 @@ NOTIFICATION_COUNT_PREFIX = re.compile(r"^\(\d+\)\s*")
 # DM 11th Dec 26 - Instagram serves a removed (or private) post as an ordinary page saying so, so a crawl of it looked
 # like an archive of the post ('wacz: success', 4 rows Nov-Dec 26, each after the API extractor had a 404)
 INSTAGRAM_UNAVAILABLE = "Sorry, this page isn't available."
+# DM 17th Dec 26 - response headers whose values aren't logged, as a logged in crawl's can carry the account's session,
+# eg Set-Cookie, or Instagram's x-ig-set-www-claim and ig-set-authorization
+SECRET_HEADER = re.compile(r"cookie|claim|auth|token", re.IGNORECASE)
 # DM 1st Oct 26 - browsertrix-crawler warnings that show up on most failed (and successful) crawls, so say nothing
 # about why the crawl failed - kept out of the one-line failure reason the dashboard shows
 CRAWLER_NOISE_MESSAGE = re.compile(r"^(ioredis error|Waiting for redis\b|Page date missing\b)")
@@ -191,9 +195,11 @@ class WaczExtractorEnricher(Enricher, Extractor):
             # DM 19th Oct 26 - drop 403 from browsertrix's default (403, 429, 503), so a bot-blocked page (eg ipcinfo.org
             # behind Imperva) is crawled once and kept (screenshot + WACZ of the block page) rather than retried and the
             # crawl failed. The block is flagged in the status from pages.jsonl. Older images without the flag ignore it
+            # DM 17th Dec 26 - and 429 for Instagram: browsertrix doesn't write a response in this list to the WARC, so
+            # its headers (eg Retry-After) were lost. A 429 is then written and not retried (fewer requests to a rate
+            # limited account), and its headers logged by _log_rate_limited_response_headers
             "--rateLimitStatusCodes",
-            "429",
-            "503",
+            *(["503"] if "instagram.com" in urlparse(url).netloc else ["429", "503"]),
             # "--blockAds" # note: this has been known to cause issues on cloudflare protected sites
         ]
 
@@ -250,6 +256,13 @@ class WaczExtractorEnricher(Enricher, Extractor):
             if self.profile:
                 cmd.extend(["--profile", os.path.join("/app", str(self.profile))])
 
+        if self.docker_in_docker:
+            collection_dir = os.path.join(self.cwd_dind, "collections", collection)
+        elif self.use_docker:
+            collection_dir = os.path.join(browsertrix_home_container, "collections", collection)
+        else:
+            collection_dir = os.path.join("collections", collection)
+
         try:
             logger.info(f"Running browsertrix-crawler: {' '.join(cmd)}")
             my_env = os.environ.copy()
@@ -281,6 +294,7 @@ class WaczExtractorEnricher(Enricher, Extractor):
                     to_enrich.add_status_note("blocked by site - please requeue")
                 elif status in (429, 503):
                     to_enrich.add_status_note(f"blocked by site - HTTP {status} - please requeue")
+                    self._log_rate_limited_response_headers(collection_dir)
                 else:
                     to_enrich.add_status_note(f"blocked by site - HTTP {status}")
             return False
@@ -288,13 +302,7 @@ class WaczExtractorEnricher(Enricher, Extractor):
             logger.error(f"WACZ generation failed: {e}")
             return False
 
-        if self.docker_in_docker:
-            wacz_fn = os.path.join(self.cwd_dind, "collections", collection, f"{collection}.wacz")
-        elif self.use_docker:
-            wacz_fn = os.path.join(browsertrix_home_container, "collections", collection, f"{collection}.wacz")
-        else:
-            wacz_fn = os.path.join("collections", collection, f"{collection}.wacz")
-
+        wacz_fn = os.path.join(collection_dir, f"{collection}.wacz")
         if not os.path.exists(wacz_fn):
             logger.warning(f"Unable to locate and upload WACZ  {wacz_fn=}")
             return False
@@ -317,13 +325,7 @@ class WaczExtractorEnricher(Enricher, Extractor):
             else:
                 self.extract_media_from_wacz(to_enrich, wacz_fn)
 
-        if self.docker_in_docker:
-            jsonl_fn = os.path.join(self.cwd_dind, "collections", collection, "pages", "pages.jsonl")
-        elif self.use_docker:
-            jsonl_fn = os.path.join(browsertrix_home_container, "collections", collection, "pages", "pages.jsonl")
-        else:
-            jsonl_fn = os.path.join("collections", collection, "pages", "pages.jsonl")
-
+        jsonl_fn = os.path.join(collection_dir, "pages", "pages.jsonl")
         if not os.path.exists(jsonl_fn):
             logger.warning(f"Unable to locate and pages.jsonl  {jsonl_fn=}")
         else:
@@ -333,7 +335,15 @@ class WaczExtractorEnricher(Enricher, Extractor):
                     if "format" in obj:
                         continue  # header line eg {"format":"json-pages-1.0","id":"pages","title":"Seed Pages"}, not a page
                     if obj.get("seed") and (status := obj.get("status") or 0) >= 400:
-                        note = f"blocked by site - HTTP {status}" if status in (401, 403, 429) else f"site returned HTTP {status}"
+                        # DM 17th Dec 26 - a 429/503 only gets here for a site not retrying it (Instagram's 429s,
+                        # see --rateLimitStatusCodes), so it's noted as the crawler's own retries would be
+                        if status in (429, 503):
+                            note = f"blocked by site - HTTP {status} - please requeue"
+                            self._log_rate_limited_response_headers(collection_dir)
+                        elif status in (401, 403):
+                            note = f"blocked by site - HTTP {status}"
+                        else:
+                            note = f"site returned HTTP {status}"
                         logger.warning(f"WACZ of {url} is of the page the site returned instead: {note}")
                         to_enrich.add_status_note(note)
                     if "title" in obj:
@@ -348,6 +358,37 @@ class WaczExtractorEnricher(Enricher, Extractor):
                         to_enrich.set_content(obj["text"])
 
         return True
+
+    @staticmethod
+    def _log_rate_limited_response_headers(collection_dir: str) -> None:
+        """
+        DM 17th Dec 26 - logs the headers of each 429/503 response in the crawl's WARCs, eg a Retry-After or
+        Instagram's x-ig-* headers, for a clue to how long a rate limit lasts. Values of SECRET_HEADER headers are hidden, as the
+        crawl is logged in. Only finds a status the crawl wasn't told to retry (--rateLimitStatusCodes)
+        """
+        warcs = sorted(glob.glob(os.path.join(collection_dir, "archive", "*.warc.gz")))
+        found = 0
+        try:
+            for warc in warcs:
+                with open(warc, "rb") as f:
+                    for record in ArchiveIterator(f):
+                        if record.rec_type != "response" or record.http_headers is None:
+                            continue
+                        status = record.http_headers.get_statuscode()
+                        if status not in ("429", "503"):
+                            continue
+                        found += 1
+                        headers = "\n".join(
+                            f"    {name}: {'(hidden)' if SECRET_HEADER.search(name) else value}"
+                            for name, value in record.http_headers.headers
+                        )
+                        target = record.rec_headers.get_header("WARC-Target-URI")
+                        logger.warning(f"HTTP {status} response headers for {target}:\n{headers}")
+        except Exception as e:
+            logger.warning(f"Couldn't read the crawl's WARC for the rate limited response's headers: {e}")
+            return
+        if not found:
+            logger.warning(f"No 429/503 response in the crawl's {len(warcs)} WARC file(s), so no headers to log")
 
     @staticmethod
     def _crawler_failure_reason(stdout: str | None, stderr: str | None) -> str:

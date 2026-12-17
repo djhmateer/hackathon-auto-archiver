@@ -163,7 +163,7 @@ def test_a_logged_out_facebook_job_pauses_facebook_clears_its_status_and_raises_
     assert [a["kind"] for a in alerts] == ["facebook_paused"]
     first_line, rest = alerts[0]["message"].split("\n", 1)
     assert first_line == "facebook.com jobs paused: tab tab1 row 2 came back logged out"
-    assert "DELETE FROM site_limits WHERE site = 'facebook.com';" in rest
+    assert "UPDATE site_limits SET max_running = 1 WHERE site = 'facebook.com';" in rest
     assert f"URL: {FACEBOOK_URL}" in rest
 
     # done as blocked, with a blank status on its row, so sync queues it again
@@ -217,7 +217,7 @@ def test_a_rate_limited_instagram_job_pauses_instagram_clears_its_status_and_rai
     assert [a["kind"] for a in alerts] == ["instagram_paused"]
     first_line, rest = alerts[0]["message"].split("\n", 1)
     assert first_line == "instagram.com jobs paused: tab tab1 row 2 was rate limited"
-    assert "DELETE FROM site_limits WHERE site = 'instagram.com';" in rest
+    assert "UPDATE site_limits SET max_running = 1 WHERE site = 'instagram.com';" in rest
 
     current = db.get_job(conn, job["id"])
     assert (current["status"], current["outcome"]) == ("done", "blocked")

@@ -115,7 +115,7 @@ def add_alert_once(conn: psycopg.Connection, kind: str, message: str) -> None:
 def pause_site(conn: psycopg.Connection, site: str) -> None:
     """
     Stops new jobs for site (as jobs.domain) being claimed, by setting its site_limits to 0 running. Resumed by
-    deleting its site_limits row (or setting a limit above 0)
+    setting a limit above 0 (deleting its site_limits row would also drop its min_gap_seconds)
     """
     conn.execute(
         """
@@ -387,6 +387,17 @@ SITE_HAS_ROOM = """
         < COALESCE((SELECT max_running FROM site_limits WHERE site = j.domain), 1)
 """
 
+# DM 17th Dec 26 - no other job of the site claimed within its site_limits.min_gap_seconds, eg Instagram's 15 minutes,
+# so its account's requests are spread out. claimed_at rather than started_at, so a job claimed again (after a deploy
+# or a lost worker) counts too
+SITE_GAP_PASSED = """
+    NOT EXISTS (
+        SELECT 1 FROM site_limits l JOIN jobs prev ON prev.domain = l.site
+        WHERE l.site = j.domain AND l.min_gap_seconds > 0 AND prev.id <> j.id
+            AND prev.claimed_at > now() - make_interval(secs => l.min_gap_seconds)
+    )
+"""
+
 
 def get_jobs_waiting_for_site(conn: psycopg.Connection) -> list[dict]:
     """
@@ -598,8 +609,8 @@ def claim_job(conn: psycopg.Connection, worker: str, git_commit: str = None) -> 
     others: the same order applies to all of them.
 
     Skips a job whose domain (its site, eg vimeo.com) already has a job running, so no site gets more than one at a
-    time, except the sites in site_limits (SITE_HAS_ROOM). The lock makes claims take turns, or two workers could
-    each see the site free and both claim it.
+    time, except the sites in site_limits (SITE_HAS_ROOM), or whose site had a job claimed within its minimum gap
+    (SITE_GAP_PASSED). The lock makes claims take turns, or two workers could each see the site free and both claim it.
 
     Only the job's first claim adds the in progress status. That's found from its sheet writes rather than attempts, because
     a setup failure gives its attempt back.
@@ -610,7 +621,7 @@ def claim_job(conn: psycopg.Connection, worker: str, git_commit: str = None) -> 
         job = conn.execute(
             f"""
             UPDATE jobs SET status = 'running', worker = %(worker)s, git_commit = %(git_commit)s, attempts = attempts + 1,
-                started_at = COALESCE(started_at, now()), work_started_at = NULL,
+                started_at = COALESCE(started_at, now()), claimed_at = now(), work_started_at = NULL,
                 stage = NULL, stage_at = NULL,
                 lease_token = gen_random_uuid(), lease_until = now() + interval '5 minutes'
             FROM sheets sheet
@@ -618,7 +629,7 @@ def claim_job(conn: psycopg.Connection, worker: str, git_commit: str = None) -> 
                 SELECT j.id FROM jobs j JOIN sheets s ON s.id = j.sheet_id
                 WHERE j.status = 'queued' AND j.available_at <= now() AND s.enabled
                     AND (s.paused_until IS NULL OR s.paused_until <= now())
-                    AND {SITE_HAS_ROOM}
+                    AND {SITE_HAS_ROOM} AND {SITE_GAP_PASSED}
                     AND s.organisation_id IN (
                         SELECT o.id FROM organisations o
                         JOIN workers me ON me.name = %(worker)s JOIN pools p ON p.name = me.pool

@@ -120,6 +120,47 @@ def test_a_site_in_site_limits_runs_up_to_its_limit_at_once(conn, site, claimed)
     assert [db.claim_job(conn, worker) is not None for worker in ("vm1", "vm2", "vm3")] == claimed
 
 
+def test_a_site_with_a_gap_starts_no_job_within_it(conn):
+    # instagram.com's migration gap is 15 minutes, and its limit of 3 leaves room for both at once
+    sheet_id = add_sheet(conn)
+    first = add_job(conn, sheet_id, row=2, domain="instagram.com")
+    add_job(conn, sheet_id, row=3, domain="instagram.com")
+    add_job(conn, sheet_id, row=4, domain="other.com")
+
+    assert db.claim_job(conn, "vm1")["id"] == first
+    assert db.claim_job(conn, "vm2")["domain"] == "other.com", "row 3 waits for the gap, other sites don't"
+    assert db.claim_job(conn, "vm3") is None
+
+    conn.execute("UPDATE jobs SET claimed_at = now() - interval '16 minutes' WHERE id = %s", (first,))
+    assert db.claim_job(conn, "vm3")["row_number"] == 3
+
+
+def test_a_retried_job_isnt_held_back_by_its_own_claim(conn):
+    job_id = add_job(conn, add_sheet(conn), domain="instagram.com")
+    db.claim_job(conn, "vm1")
+    conn.execute("UPDATE jobs SET status = 'queued' WHERE id = %s", (job_id,))  # as a retry leaves it
+
+    assert db.claim_job(conn, "vm1")["id"] == job_id
+
+
+def test_a_job_claimed_again_after_a_deploy_starts_its_sites_gap_again(conn):
+    # first started an hour ago, so only its new claim holds the next job back
+    sheet_id = add_sheet(conn)
+    first = add_job(conn, sheet_id, row=2, domain="instagram.com")
+    db.claim_job(conn, "vm1")
+    conn.execute(
+        "UPDATE jobs SET started_at = now() - interval '1 hour', claimed_at = now() - interval '1 hour' WHERE id = %s",
+        (first,),
+    )
+    db.release_worker_jobs(conn, "vm1")
+    add_job(conn, sheet_id, row=3, domain="instagram.com")
+
+    again = db.claim_job(conn, "vm1")
+    assert again["id"] == first
+    assert again["started_at"] < again["claimed_at"], "started_at stays the first start"
+    assert db.claim_job(conn, "vm2") is None, "row 3 waits for the gap from the new claim"
+
+
 def test_a_job_waiting_for_its_sites_limit_is_listed_once(conn):
     sheet_id = add_sheet(conn)
     first = add_job(conn, sheet_id, row=2, domain="t.me")

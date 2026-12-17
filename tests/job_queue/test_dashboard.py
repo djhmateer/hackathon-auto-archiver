@@ -225,8 +225,8 @@ def test_waiting_jobs_say_why(conn):
     add_job(conn, off_sheet, 5, "site2.com")
     db.beat(conn, "worker-supervisor-vm1")  # an idle worker that's up, so the pool isn't all busy
     add_job(conn, sheet_id, 6, "free.com")  # claimable, so not shown
-    run_job(conn, sheet_id, 7, "instagram.com", worker="vm2")
-    add_job(conn, sheet_id, 8, "instagram.com")  # its site_limits limit is 3, so claimable while row 7 runs
+    run_job(conn, sheet_id, 7, "youtube.com", worker="vm2")
+    add_job(conn, sheet_id, 8, "youtube.com")  # its site_limits limit is 3, so claimable while row 7 runs
     screen = "\n".join(dashboard.waiting(conn))
     assert "3 queued job(s) that can't be claimed yet" in screen
     assert "row 3 busy.com: " + YELLOW + "site busy" in screen
@@ -243,6 +243,16 @@ def test_waiting_jobs_on_a_paused_site_say_so(conn):
     db.pause_site(conn, "facebook.com")
     screen = "\n".join(dashboard.waiting(conn))
     assert "row 2 facebook.com: " + YELLOW + "site paused" in screen
+
+
+def test_waiting_jobs_held_back_by_their_sites_gap_say_so(conn):
+    # instagram.com's migration gap is 15 minutes, and its limit of 3 leaves room, so only the gap holds row 3 back
+    sheet_id = add_sheet(conn)
+    run_job(conn, sheet_id, 2, "instagram.com")
+    add_job(conn, sheet_id, 3, "instagram.com")
+    db.beat(conn, "worker-supervisor-vm1")
+    screen = "\n".join(dashboard.waiting(conn))
+    assert "row 3 instagram.com: " + YELLOW + "site gap" in screen
 
 
 def test_waiting_priority_jobs_are_marked(conn):

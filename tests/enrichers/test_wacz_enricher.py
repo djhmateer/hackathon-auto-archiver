@@ -819,6 +819,7 @@ def _write_crawl_output(tmp_path, collection, pages):
     "status,notes",
     [
         (403, ["blocked by site - HTTP 403"]),
+        (429, ["blocked by site - HTTP 429 - please requeue"]),  # eg Instagram's, as it isn't retried
         (404, ["site returned HTTP 404"]),
         (200, []),
     ],
@@ -926,6 +927,94 @@ def test_empty_non_200_response_rate_limit_keeps_blocked_note(wacz_enricher, moc
 
     assert wacz_enricher.download(metadata) is None
     assert metadata.get_status_notes() == notes
+
+
+@pytest.mark.parametrize(
+    "url,codes",
+    [
+        ("https://www.instagram.com/p/ABC123/", ["503"]),
+        ("https://example.com/", ["429", "503"]),
+    ],
+)
+def test_instagram_429_isnt_retried_so_its_written_to_the_warc(wacz_enricher, mocker, url, codes) -> None:
+    mock_run = mocker.patch("subprocess.run")
+    wacz_enricher.enrich(Metadata().set_url(url))
+    cmd = mock_run.call_args[0][0]
+    after = cmd[cmd.index("--rateLimitStatusCodes") + 1 :]
+    assert [arg for arg in after[:2] if arg.isdigit()] == codes
+
+
+def _write_crawl_warc(tmp_path, collection, status: str, headers: list) -> None:
+    """The crawl's WARC as browsertrix leaves it in archive/, with one response record"""
+    from io import BytesIO
+
+    from warcio.statusandheaders import StatusAndHeaders
+    from warcio.warcwriter import WARCWriter
+
+    archive = tmp_path / "collections" / collection / "archive"
+    archive.mkdir(parents=True)
+    with open(archive / "rec-1.warc.gz", "wb") as f:
+        writer = WARCWriter(f, gzip=True)
+        http_headers = StatusAndHeaders(status, headers, protocol="HTTP/1.1")
+        writer.write_record(
+            writer.create_warc_record(
+                "https://example.com/p/1/", "response", payload=BytesIO(b""), http_headers=http_headers
+            )
+        )
+
+
+def test_rate_limited_crawl_logs_the_429s_headers_from_its_warc(wacz_enricher, mocker, tmp_path) -> None:
+    import json
+    import subprocess
+
+    wacz_enricher.tmp_dir = str(tmp_path)
+    wacz_enricher.use_docker = True
+    headers = [
+        ("Retry-After", "3600"),
+        ("x-ig-request-id", "abc"),
+        ("Set-Cookie", "csrftoken=secret1"),
+        ("x-ig-set-www-claim", "secret2"),
+        ("ig-set-authorization", "secret3"),
+    ]
+    _write_crawl_warc(tmp_path, wacz_enricher.crawl_id, "429 Too Many Requests", headers)
+    empty = {
+        "logLevel": "warn",
+        "message": "Page is an empty non-200 response, not retrying",
+        "details": {"url": "https://example.com/p/1/", "status": 429},
+    }
+    mocker.patch(
+        "subprocess.run", side_effect=subprocess.CalledProcessError(9, ["docker"], output=json.dumps(empty), stderr="")
+    )
+    mock_warning = mocker.patch("auto_archiver.utils.custom_logger.logger.warning")
+
+    assert wacz_enricher.enrich(Metadata().set_url("https://example.com/p/1/")) is False
+
+    logged = "\n".join(call[0][0] for call in mock_warning.call_args_list)
+    assert "HTTP 429 response headers for https://example.com/p/1/" in logged
+    assert "Retry-After: 3600" in logged
+    assert "x-ig-request-id: abc" in logged
+    assert "Set-Cookie: (hidden)" in logged
+    assert "x-ig-set-www-claim: (hidden)" in logged
+    assert "ig-set-authorization: (hidden)" in logged
+    assert "secret" not in logged
+
+
+@pytest.mark.parametrize("status,make_warc", [("200 OK", True), (None, False)])
+def test_rate_limited_crawl_without_a_429_in_its_warc_says_so(
+    wacz_enricher, mocker, tmp_path, status, make_warc
+) -> None:
+    wacz_enricher.tmp_dir = str(tmp_path)
+    wacz_enricher.use_docker = True
+    if make_warc:
+        _write_crawl_warc(tmp_path, wacz_enricher.crawl_id, status, [])
+    collection_dir = str(tmp_path / "collections" / wacz_enricher.crawl_id)
+    mock_warning = mocker.patch("auto_archiver.utils.custom_logger.logger.warning")
+
+    wacz_enricher._log_rate_limited_response_headers(collection_dir)
+
+    assert mock_warning.call_args[0][0] == (
+        f"No 429/503 response in the crawl's {int(make_warc)} WARC file(s), so no headers to log"
+    )
 
 
 BBC_ARTICLE_URL = "https://www.bbc.co.uk/news/articles/c8ryekj1m1do"
