@@ -1,6 +1,6 @@
 """
 Extractor.download_from_url retries an HTTP 429 (eg from cdninstagram) or a connection dropped mid-download
-instead of failing straight away.
+instead of failing straight away, and doesn't try to download data: or blob: urls.
 Uses instagram_api_extractor only as a concrete Extractor - the code under test is in core/extractor.py.
 """
 
@@ -119,3 +119,9 @@ def test_failed_connection_is_not_retried(extractor, mocker, mock_sleep):
     assert extractor.download_from_url("https://cdn.example.com/video.mp4", verbose=False) is None
     assert mock_get.call_count == 1
     mock_sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("url", ["data:image/jpeg;base64,AAAA", "blob:https://example.com/abc"])
+def test_data_or_blob_url_is_not_downloaded(extractor, url):
+    assert extractor.download_from_url(url) is None
+    assert extractor.download_from_url(url, try_best_quality=True) == (None, url)

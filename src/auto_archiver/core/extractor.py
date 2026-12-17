@@ -94,7 +94,7 @@ class Extractor(BaseModule):
         Warning: if try_best_quality is True, it will return a tuple of (filename, best_quality_url) if the download was successful.
         """
         if any(url.startswith(x) for x in ["blob:", "data:"]):
-            return None, url if try_best_quality else None
+            return (None, url) if try_best_quality else None
 
         if try_best_quality:
             with suppress(Exception):
