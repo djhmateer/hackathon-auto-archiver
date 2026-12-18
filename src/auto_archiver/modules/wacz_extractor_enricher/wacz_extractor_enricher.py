@@ -297,10 +297,12 @@ class WaczExtractorEnricher(Enricher, Extractor):
                     self._log_rate_limited_response_headers(collection_dir)
                 else:
                     to_enrich.add_status_note(f"blocked by site - HTTP {status}")
+            self._log_instagram_crawl(collection_dir, url)
             return False
         except Exception as e:
             logger.error(f"WACZ generation failed: {e}")
             return False
+        self._log_instagram_crawl(collection_dir, url)
 
         wacz_fn = os.path.join(collection_dir, f"{collection}.wacz")
         if not os.path.exists(wacz_fn):
@@ -358,6 +360,56 @@ class WaczExtractorEnricher(Enricher, Extractor):
                         to_enrich.set_content(obj["text"])
 
         return True
+
+    @staticmethod
+    def _log_instagram_crawl(collection_dir: str, url: str) -> None:
+        """
+        DM 18th Dec 26 - one line per Instagram crawl of how many instagram.com pages and requests it made as the
+        logged in account, and how many got 429, eg
+            Instagram crawl of <url>: kind=post pages=1 requests=57 http429=0 statuses=200:55,302:2
+        Instagram's limit is on the account's page loads a day (about 175 post loads got it rate limited on
+        16 Dec 2026) but site_limits.min_gap_seconds spaces jobs, so this shows what a job costs. The daily report
+        sums it. Not the CDN (cdninstagram.com, fbcdn.net)
+        """
+        def is_instagram(u: str) -> bool:
+            host = urlparse(u).hostname or ""
+            return host == "instagram.com" or host.endswith(".instagram.com")
+
+        if not is_instagram(url):
+            return
+        parts = [p for p in urlparse(url).path.split("/") if p]
+        if parts[:1] in (["p"], ["reel"], ["reels"], ["tv"]) or parts[1:2] in (["p"], ["reel"]):
+            kind = "post"
+        elif parts[:2] == ["stories", "highlights"]:
+            kind = "highlights"
+        elif parts[:1] == ["stories"]:
+            kind = "stories"
+        elif len(parts) == 1:
+            kind = "profile"
+        else:
+            kind = "other"
+
+        statuses = Counter()
+        pages = 0
+        try:
+            for warc in sorted(glob.glob(os.path.join(collection_dir, "archive", "*.warc.gz"))):
+                with open(warc, "rb") as f:
+                    for record in ArchiveIterator(f):
+                        if record.rec_type != "response" or record.http_headers is None:
+                            continue
+                        if not is_instagram(record.rec_headers.get_header("WARC-Target-URI") or ""):
+                            continue
+                        statuses[record.http_headers.get_statuscode()] += 1
+                        if (record.http_headers.get_header("Content-Type") or "").startswith("text/html"):
+                            pages += 1
+        except Exception as e:
+            logger.warning(f"Couldn't count the Instagram crawl's requests from its WARC: {e}")
+            return
+        counts = ",".join(f"{status}:{n}" for status, n in sorted(statuses.items()))
+        logger.info(
+            f"Instagram crawl of {url}: kind={kind} pages={pages} requests={statuses.total()} "
+            f"http429={statuses['429']} statuses={counts or 'none'}"
+        )
 
     @staticmethod
     def _log_rate_limited_response_headers(collection_dir: str) -> None:

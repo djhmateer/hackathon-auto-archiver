@@ -1017,6 +1017,104 @@ def test_rate_limited_crawl_without_a_429_in_its_warc_says_so(
     )
 
 
+def _write_instagram_crawl_warc(tmp_path, collection, responses: list) -> None:
+    """The crawl's WARC in archive/, with one response record per (url, status, content type)"""
+    from io import BytesIO
+
+    from warcio.statusandheaders import StatusAndHeaders
+    from warcio.warcwriter import WARCWriter
+
+    archive = tmp_path / "collections" / collection / "archive"
+    archive.mkdir(parents=True)
+    with open(archive / "rec-1.warc.gz", "wb") as f:
+        writer = WARCWriter(f, gzip=True)
+        for url, status, content_type in responses:
+            http_headers = StatusAndHeaders(status, [("Content-Type", content_type)], protocol="HTTP/1.1")
+            writer.write_record(
+                writer.create_warc_record(url, "response", payload=BytesIO(b""), http_headers=http_headers)
+            )
+
+
+def _info_lines(mock_info) -> list:
+    return [call[0][0] for call in mock_info.call_args_list if call[0][0].startswith("Instagram crawl of")]
+
+
+def test_instagram_crawl_logs_its_page_loads_and_requests(wacz_enricher, mocker, tmp_path) -> None:
+    wacz_enricher.tmp_dir = str(tmp_path)
+    wacz_enricher.use_docker = True
+    wacz_enricher.extract_media = wacz_enricher.extract_screenshot = False
+    url = "https://www.instagram.com/p/ABC123/"
+    _write_crawl_output(tmp_path, wacz_enricher.crawl_id, [{"url": url, "seed": True, "status": 200}])
+    _write_instagram_crawl_warc(
+        tmp_path,
+        wacz_enricher.crawl_id,
+        [
+            ("https://instagram.com/p/ABC123/", "302 Found", "text/plain"),
+            (url, "200 OK", "text/html; charset=utf-8"),
+            ("https://www.instagram.com/graphql/query", "200 OK", "application/json"),
+            ("https://www.instagram.com/api/v1/x", "429 Too Many Requests", "application/json"),
+            ("https://scontent.cdninstagram.com/v/1.jpg", "200 OK", "image/jpeg"),  # the CDN, not counted
+            ("https://static.xx.fbcdn.net/rsrc.php/a.js", "200 OK", "text/javascript"),
+        ],
+    )
+    mocker.patch("subprocess.run")
+    mock_info = mocker.patch("auto_archiver.utils.custom_logger.logger.info")
+
+    assert wacz_enricher.enrich(Metadata().set_url(url)) is True
+
+    assert _info_lines(mock_info) == [
+        f"Instagram crawl of {url}: kind=post pages=1 requests=4 http429=1 statuses=200:2,302:1,429:1"
+    ]
+
+
+def test_failed_instagram_crawl_logs_its_429(wacz_enricher, mocker, tmp_path) -> None:
+    import subprocess
+
+    wacz_enricher.tmp_dir = str(tmp_path)
+    wacz_enricher.use_docker = True
+    url = "https://www.instagram.com/p/ABC123/"
+    _write_instagram_crawl_warc(tmp_path, wacz_enricher.crawl_id, [(url, "429 Too Many Requests", "text/html")])
+    mocker.patch("subprocess.run", side_effect=subprocess.CalledProcessError(9, ["docker"], output="", stderr=""))
+    mock_info = mocker.patch("auto_archiver.utils.custom_logger.logger.info")
+
+    assert wacz_enricher.enrich(Metadata().set_url(url)) is False
+
+    assert _info_lines(mock_info) == [
+        f"Instagram crawl of {url}: kind=post pages=1 requests=1 http429=1 statuses=429:1"
+    ]
+
+
+@pytest.mark.parametrize(
+    "url,kind",
+    [
+        ("https://www.instagram.com/p/ABC123/", "post"),
+        ("https://www.instagram.com/reel/ABC123/", "post"),
+        ("https://www.instagram.com/someone/p/ABC123/", "post"),
+        ("https://www.instagram.com/stories/highlights/123/", "highlights"),
+        ("https://www.instagram.com/stories/someone/123/", "stories"),
+        ("https://www.instagram.com/someone/", "profile"),
+        ("https://www.instagram.com/explore/tags/x/", "other"),
+    ],
+)
+def test_instagram_crawl_kind(wacz_enricher, mocker, tmp_path, url, kind) -> None:
+    mock_info = mocker.patch("auto_archiver.utils.custom_logger.logger.info")
+
+    wacz_enricher._log_instagram_crawl(str(tmp_path), url)
+
+    assert _info_lines(mock_info) == [
+        f"Instagram crawl of {url}: kind={kind} pages=0 requests=0 http429=0 statuses=none"
+    ]
+
+
+def test_other_sites_crawls_arent_counted(wacz_enricher, mocker, tmp_path) -> None:
+    mock_info = mocker.patch("auto_archiver.utils.custom_logger.logger.info")
+
+    wacz_enricher._log_instagram_crawl(str(tmp_path), "https://scontent.cdninstagram.com/v/1.jpg")
+    wacz_enricher._log_instagram_crawl(str(tmp_path), "https://example.com/p/1/")
+
+    assert _info_lines(mock_info) == []
+
+
 BBC_ARTICLE_URL = "https://www.bbc.co.uk/news/articles/c8ryekj1m1do"
 BBC_ARTICLE_IMAGE = "7acf2e90-73d2-11f0-8b59-b1bcdd5e637e"
 BBC_OTHER_STORY_IMAGE = "dcf8e630-cd16-11f1-bc2e-018d645d8d21"

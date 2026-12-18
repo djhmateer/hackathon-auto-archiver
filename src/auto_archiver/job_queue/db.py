@@ -387,7 +387,7 @@ SITE_HAS_ROOM = """
         < COALESCE((SELECT max_running FROM site_limits WHERE site = j.domain), 1)
 """
 
-# DM 17th Dec 26 - no other job of the site claimed within its site_limits.min_gap_seconds, eg Instagram's 15 minutes,
+# DM 17th Dec 26 - no other job of the site claimed within its site_limits.min_gap_seconds, eg Instagram's 12 minutes,
 # so its account's requests are spread out. claimed_at rather than started_at, so a job claimed again (after a deploy
 # or a lost worker) counts too
 SITE_GAP_PASSED = """

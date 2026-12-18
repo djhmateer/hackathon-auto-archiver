@@ -17,6 +17,7 @@ How to install, run, deploy and operate the Postgres job queue. The design, and 
 - [Stopping a worker](#stopping-a-worker)
 - [Monitoring](#monitoring)
 - [Troubleshooting](#troubleshooting)
+- [Manual archives](#manual-archives)
 - [Archive stats](#archive-stats)
 - [Backups](#backups)
 - [Schema migrations](#schema-migrations)
@@ -251,7 +252,7 @@ A sheet user can mark a row as urgent by typing `Priority` (any case) in its sta
 Otherwise a worker claims from the tab with the fewest running jobs for its weight first, then the oldest job (lowest id). It skips a job whose site (`jobs.domain`) already has a job running, so no site runs more than one at a time, unless the site is in the `site_limits` table (`site`, `max_running`, `min_gap_seconds`):
 
 - `drive.google.com` and `docs.google.com`: 100, more than there are workers, so no limit, as their jobs use no cookies. Each is its own site rather than `google.com` (`OWN_SITES` in `utils/url.py`), so `www.google.com` (eg Search and Maps) still runs one at a time.
-- `instagram.com`: 3, so a long profile job doesn't hold back every post (2 until 7 Dec 2026, raised to clear bulk pastes faster). Each job's WACZ crawl uses the logged-in `profile.tar.gz`, so if crawls start coming back logged out, put it back to 2. And a gap of 900 seconds: no Instagram job starts within 15 minutes of the last one, so at most 96 a day, as about 175 post page loads in a day got the account rate limited on 16 Dec 2026.
+- `instagram.com`: 3, so a long profile job doesn't hold back every post (2 until 7 Dec 2026, raised to clear bulk pastes faster). Each job's WACZ crawl uses the logged-in `profile.tar.gz`, so if crawls start coming back logged out, put it back to 2. And a gap of 720 seconds: no Instagram job starts within 12 minutes of the last one, so at most 120 a day, as about 175 post page loads in a day got the account rate limited on 16 Dec 2026 (104 were fine). It was 900 seconds (15 minutes, 96 a day) until 18 Dec 2026; put it back if crawls start getting 429 again.
 - `youtube.com`: 3, as it uses no cookies, only a PO token.
 - `t.me`: 2. Every worker uses the same Telegram session, which is only safe while they all go out through the same IP, as Telegram revokes a session used from two IPs at once.
 
@@ -437,6 +438,41 @@ The coordinator's log is the best single view of the system. It records each job
 **A `reboot_failed` alert.** The worker couldn't run `sudo -n /sbin/reboot`. It carries on archiving and doesn't try again until the supervisor restarts. Check `/etc/sudoers.d/aa-reboot` on the worker (`install-worker.sh` writes it), then restart the supervisor or reboot the VM by hand.
 
 **A row says `Queued` or `Archive in progress` but has no job.** Sync raises a `sheet_disagrees` alert, at most once a day per row. Usually the row was edited by hand, or the database was restored from an older backup. Clear the status to rerun the row.
+
+## Manual archives
+
+When the archiver can't capture a URL (e.g. it needs a VPN in another country), an investigator captures it by hand
+and sends a folder of files plus a notes `.txt` with `Key: value` lines (`Target URL:`, `Description:`,
+`Exhibit Reference:`, `Note:` ...). `scripts/manual.py` turns that folder into an archive report page:
+
+```bash
+python3 scripts/manual.py /mnt/t/glan/<entry_number> <ENTRY_NUMBER>
+```
+
+It copies (doesn't move) every file into `<folder>/output` with an unguessable 24-character name, like the S3
+storage's random names, and writes `<random>.html`: the target URL, the reason for the manual capture, the video and
+screenshot inline, each file with its size, SHA-256 and a download link, and the notes as written. Standard library
+only; it touches no network. It refuses to run if `output` isn't empty, so delete it to rebuild.
+
+Then:
+
+1. Upload everything in `output/` to `<bucket>/<entry_number>/`, public-read like the archiver's own files. The
+   links in the page are relative, so the files must sit in the same folder. Use the `glanprod` account: the default
+   one gets `403 Access Denied`. Keep the `/*` and the trailing slash, or the files land in an `output/` subfolder:
+
+   ```bash
+   exo storage upload --use-account glanprod --acl public-read /mnt/t/glan/<entry_number>/output/* sos://<bucket>/<entry_number>/
+   ```
+
+   Check the page is `text/html` and the video `video/webm`, or they won't open in the browser:
+
+   ```bash
+   exo storage show --use-account glanprod sos://<bucket>/<entry_number>/<random>.html
+   ```
+
+2. Open `https://sos-ch-dk-2.exo.io/<bucket>/<entry_number>/<random>.html` and check the video and links work.
+3. In the row, put that link in the archive column and a status such as `Manual archive`. Don't leave the status
+   blank: sync queues every row with a blank status.
 
 ## Archive stats
 
