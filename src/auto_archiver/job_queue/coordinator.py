@@ -176,7 +176,7 @@ def log_startup(conn) -> None:
         logger.info("No worker has ever sent a heartbeat")
     for beat in beats:
         logger.info(f"Worker {beat['worker']}: last heartbeat {beat['seconds_ago']}s ago")
-    summary = db.get_queue_summary(conn)
+    summary = db.get_queue_summary(conn, alerts.EMAIL_KINDS)
     logger.info(
         f"Queue: {summary['queued']} queued, {summary['running']} running, {summary['unwritten']} sheet writes to do, "
         f"{summary['unsent_alerts']} unsent alerts"

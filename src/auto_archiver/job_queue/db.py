@@ -299,15 +299,17 @@ def get_recently_active_sheet_ids(conn: psycopg.Connection, days: int) -> set[in
     return {row["sheet_id"] for row in rows}
 
 
-def get_queue_summary(conn: psycopg.Connection) -> dict:
+def get_queue_summary(conn: psycopg.Connection, email_kinds: tuple) -> dict:
+    """unsent_alerts counts only the kinds that are emailed: the others, eg sheet_disagrees, are never sent"""
     return conn.execute(
         """
         SELECT
             (SELECT count(*) FROM jobs WHERE status = 'queued') AS queued,
             (SELECT count(*) FROM jobs WHERE status = 'running') AS running,
             (SELECT count(*) FROM sheet_writes WHERE written_at IS NULL AND discarded_at IS NULL) AS unwritten,
-            (SELECT count(*) FROM admin_alerts WHERE sent_at IS NULL) AS unsent_alerts
-        """
+            (SELECT count(*) FROM admin_alerts WHERE sent_at IS NULL AND kind = ANY(%s)) AS unsent_alerts
+        """,
+        (list(email_kinds),),
     ).fetchone()
 
 

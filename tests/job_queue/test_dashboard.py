@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from auto_archiver.job_queue import dashboard, db
+from auto_archiver.job_queue import alerts, dashboard, db
 from auto_archiver.job_queue.dashboard import GREEN, RED, YELLOW
 from auto_archiver.job_queue.stage import set_result, set_stage, step_result
 
@@ -331,6 +331,16 @@ def test_alerts_show_unsent_in_red_and_only_the_first_line(conn):
     assert f"{RED}" in screen and "site_blocked: site1.com blocked tab tab1 row 2  (unsent)" in screen
     assert "sheet_paused: Sheet paused" in screen
     assert "https://" not in screen
+
+
+def test_an_alert_that_is_never_emailed_is_not_unsent(conn):
+    db.add_alert(conn, "sheet_disagrees", "Sheet 1 row 2: Row says Archive in progress but has no active job")
+    screen = "\n".join(dashboard.alerts(conn))
+    assert "sheet_disagrees: Sheet 1 row 2" in screen and "(unsent)" not in screen
+    assert db.get_queue_summary(conn, alerts.EMAIL_KINDS)["unsent_alerts"] == 0
+
+    db.add_alert(conn, "site_blocked", "site1.com blocked")
+    assert db.get_queue_summary(conn, alerts.EMAIL_KINDS)["unsent_alerts"] == 1
 
 
 def test_backup_is_green_when_recent_and_red_when_old(conn, backup_dir):

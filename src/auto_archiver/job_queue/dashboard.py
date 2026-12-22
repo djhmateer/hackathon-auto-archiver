@@ -17,7 +17,7 @@ import tty
 from datetime import datetime, timezone
 from pathlib import Path
 
-from auto_archiver.job_queue import db
+from auto_archiver.job_queue import alerts as alert_kinds, db
 from auto_archiver.job_queue.coordinator import SYNC_SECONDS, WORKER_QUIET_SECONDS
 from auto_archiver.job_queue.stage import time_limit_seconds
 from auto_archiver.job_queue.sync import ACTIVE_DAYS, QUIET_TAB_SECONDS
@@ -146,7 +146,7 @@ def header(conn, coordinator_stats: dict, pool: str = None) -> list[str]:
     lines.append(f"Coordinator: {when}, {machine(coordinator_stats)}")
 
     if pool is None:
-        q = db.get_queue_summary(conn)
+        q = db.get_queue_summary(conn, alert_kinds.EMAIL_KINDS)
         lines.append(
             f"Queue: {q['queued']} queued, {q['running']} running, "
             f"{colour(YELLOW if q['unwritten'] else GREEN, q['unwritten'])} sheet writes to do, "
@@ -502,14 +502,17 @@ def waiting(conn, pool: str = None) -> list[str]:
 
 
 def alerts(conn) -> list[str]:
-    lines = [colour(BOLD, "Alerts") + colour(DIM, "   unsent, then the last 5 sent in the last 24h")]
+    lines = [colour(BOLD, "Alerts") + colour(DIM, "   unsent, then the last 5 sent or not emailed in the last 24h")]
+    # an alert of a kind that isn't emailed, eg sheet_disagrees, never gets sent_at, so it isn't counted as unsent
     rows = conn.execute(
         """
-        (SELECT * FROM admin_alerts WHERE sent_at IS NULL ORDER BY id)
+        (SELECT *, true AS unsent FROM admin_alerts WHERE sent_at IS NULL AND kind = ANY(%(kinds)s) ORDER BY id)
         UNION ALL
-        (SELECT * FROM admin_alerts WHERE sent_at IS NOT NULL AND created_at > now() - interval '1 day'
+        (SELECT *, false AS unsent FROM admin_alerts
+            WHERE (sent_at IS NOT NULL OR kind <> ALL(%(kinds)s)) AND created_at > now() - interval '1 day'
             ORDER BY id DESC LIMIT 5)
-        """
+        """,
+        {"kinds": list(alert_kinds.EMAIL_KINDS)},
     ).fetchall()
     if not rows:
         lines.append(colour(GREEN, "  none"))
@@ -517,7 +520,7 @@ def alerts(conn) -> list[str]:
         # the first line only: later lines can hold the row's URL
         message = row["message"].splitlines()[0][:100]
         line = f"  {row['created_at']:%m-%d %H:%M} {row['kind']}: {message}"
-        lines.append(colour(RED, line + "  (unsent)") if row["sent_at"] is None else colour(DIM, line))
+        lines.append(colour(RED, line + "  (unsent)") if row["unsent"] else colour(DIM, line))
     return lines
 
 
