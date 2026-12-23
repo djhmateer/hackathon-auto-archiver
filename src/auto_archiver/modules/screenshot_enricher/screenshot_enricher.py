@@ -135,6 +135,30 @@ def check_screenshot_for_facebook_issues(screenshot_file: str) -> list[str]:
 
 # Uses Firefox in webdriver.py
 # Cookies are passed in
+def log_facebook_login_state(driver, cookie_jar) -> None:
+    """DM 23rd Dec 26 - says why Facebook came back logged out: the cookies file's login cookies have expired, Facebook
+    dropped them when the page loaded (it ended the session), or it redirected to eg /checkpoint/ or /login/.
+    Logs cookie names and expiry dates only, never their values, and the url without its query"""
+    try:
+        in_file = {c.name: c.expires for c in cookie_jar or [] if "facebook.com" in c.domain}
+        in_browser = {c["name"] for c in driver.get_cookies()}
+        states = []
+        for name in ("c_user", "xs"):
+            if name not in in_file:
+                file_state = "missing"
+            elif in_file[name]:
+                file_state = "expires " + time.strftime("%Y-%m-%d", time.gmtime(in_file[name]))
+            else:
+                file_state = "no expiry"
+            states.append(f"{name}: file={file_state}, after_load={'present' if name in in_browser else 'gone'}")
+        logger.info(
+            f"FB webdriver login state - {'; '.join(states)}; final_url={driver.current_url.split('?')[0]} title={driver.title!r}"
+        )
+    except Exception as e:
+        # only a log line, so it mustn't lose the screenshot
+        logger.warning(f"Couldn't log the Facebook login state: {e}")
+
+
 class ScreenshotEnricher(Enricher):
     def __init__(self, webdriver_factory=None):
         super().__init__()
@@ -182,6 +206,8 @@ class ScreenshotEnricher(Enricher):
                 driver.get(url)
                 logger.debug(f"Webdriver.get() for {url} took {time.monotonic() - get_started:.1f}s")
                 time.sleep(int(self.sleep_before_screenshot))
+                if "facebook.com" in url:
+                    log_facebook_login_state(driver, (auth or {}).get("cookies_jar"))
 
                 screenshot_file = os.path.join(self.tmp_dir, f"screenshot_{random_str(8)}.png")
                 if is_infinite_scroll_site(url):

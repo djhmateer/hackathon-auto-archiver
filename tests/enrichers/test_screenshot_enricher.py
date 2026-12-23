@@ -5,6 +5,7 @@ from selenium.common.exceptions import TimeoutException
 
 from auto_archiver.core import Metadata, Media
 from auto_archiver.modules.screenshot_enricher import ScreenshotEnricher
+from auto_archiver.modules.screenshot_enricher.screenshot_enricher import log_facebook_login_state
 
 
 @pytest.fixture
@@ -465,3 +466,27 @@ def test_infinite_scroll_site_gets_two_windows_without_scrolling(
     mock_driver.save_screenshot.assert_not_called()
     # the fixture's window is 720 high
     assert Image.open(metadata.get_media_by_id("webdriverscreenshot").filename).size == (1280, 2 * 720)
+
+
+def test_log_facebook_login_state(mocker, caplog):
+    jar = [
+        mocker.Mock(domain=".facebook.com", expires=1798761600, value="secret1"),
+        mocker.Mock(domain=".facebook.com", expires=None, value="secret2"),
+    ]
+    # name is a special argument of Mock, so set it afterwards
+    jar[0].name, jar[1].name = "c_user", "xs"
+    driver = mocker.Mock(current_url="https://www.facebook.com/checkpoint/?token=secret3", title="Facebook")
+    driver.get_cookies.return_value = [{"name": "xs", "value": "secret2"}]
+    with caplog.at_level("INFO"):
+        log_facebook_login_state(driver, jar)
+    assert "c_user: file=expires 2027-01-01, after_load=gone" in caplog.text
+    assert "xs: file=no expiry, after_load=present" in caplog.text
+    assert "final_url=https://www.facebook.com/checkpoint/ title='Facebook'" in caplog.text
+    assert "secret" not in caplog.text
+
+
+def test_log_facebook_login_state_failure_is_only_a_warning(mocker, caplog):
+    driver = mocker.Mock()
+    driver.get_cookies.side_effect = Exception("browser gone")
+    log_facebook_login_state(driver, None)
+    assert "Couldn't log the Facebook login state" in caplog.text
