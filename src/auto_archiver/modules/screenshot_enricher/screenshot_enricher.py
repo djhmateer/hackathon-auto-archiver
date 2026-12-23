@@ -32,6 +32,9 @@ FACEBOOK_WARNING_PHRASES = [
     "forgot password",
 ]
 
+# both are needed to be logged in
+FACEBOOK_LOGIN_COOKIES = ("c_user", "xs")
+
 FACEBOOK_STORY_URL_REGEX = re.compile(r"facebook\.com/stories/", re.IGNORECASE)
 
 # DM 22nd Oct 26 - Imperva's block page, eg idf.il's "Access denied - Error 15 - This request was blocked by our security
@@ -133,32 +136,26 @@ def check_screenshot_for_facebook_issues(screenshot_file: str) -> list[str]:
     return [phrase for phrase in FACEBOOK_WARNING_PHRASES if phrase in text]
 
 
-# Uses Firefox in webdriver.py
-# Cookies are passed in
 def log_facebook_login_state(driver, cookie_jar) -> None:
-    """DM 23rd Dec 26 - says why Facebook came back logged out: the cookies file's login cookies have expired, Facebook
-    dropped them when the page loaded (it ended the session), or it redirected to eg /checkpoint/ or /login/.
-    Logs cookie names and expiry dates only, never their values, and the url without its query"""
+    """DM 23rd Dec 26 - to find out why Facebook came back logged out: the login cookies' expiry dates in the cookies
+    file, which of them the browser still has after loading the page, and where it ended up, eg /checkpoint/.
+    Never logs a cookie's value or the url's query"""
     try:
-        in_file = {c.name: c.expires for c in cookie_jar or [] if "facebook.com" in c.domain}
-        in_browser = {c["name"] for c in driver.get_cookies()}
-        states = []
-        for name in ("c_user", "xs"):
-            if name not in in_file:
-                file_state = "missing"
-            elif in_file[name]:
-                file_state = "expires " + time.strftime("%Y-%m-%d", time.gmtime(in_file[name]))
-            else:
-                file_state = "no expiry"
-            states.append(f"{name}: file={file_state}, after_load={'present' if name in in_browser else 'gone'}")
-        logger.info(
-            f"FB webdriver login state - {'; '.join(states)}; final_url={driver.current_url.split('?')[0]} title={driver.title!r}"
-        )
+        in_file = [
+            f"{c.name} expires {time.strftime('%Y-%m-%d', time.gmtime(c.expires)) if c.expires else 'unknown'}"
+            for c in cookie_jar or []
+            if c.name in FACEBOOK_LOGIN_COOKIES and "facebook.com" in c.domain
+        ]
+        in_browser = [c["name"] for c in driver.get_cookies() if c["name"] in FACEBOOK_LOGIN_COOKIES]
+        final_url = driver.current_url.split("?")[0]
+        logger.info(f"FB webdriver login state: {in_file=} {in_browser=} {final_url=} title={driver.title!r}")
     except Exception as e:
         # only a log line, so it mustn't lose the screenshot
         logger.warning(f"Couldn't log the Facebook login state: {e}")
 
 
+# Uses Firefox in webdriver.py
+# Cookies are passed in
 class ScreenshotEnricher(Enricher):
     def __init__(self, webdriver_factory=None):
         super().__init__()

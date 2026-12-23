@@ -246,7 +246,7 @@ def test_waiting_jobs_on_a_paused_site_say_so(conn):
 
 
 def test_waiting_jobs_held_back_by_their_sites_gap_say_so(conn):
-    # instagram.com's migration gap is 15 minutes, and its limit of 3 leaves room, so only the gap holds row 3 back
+    # instagram.com's migration gap is 3 minutes, and its limit of 3 leaves room, so only the gap holds row 3 back
     sheet_id = add_sheet(conn)
     run_job(conn, sheet_id, 2, "instagram.com")
     add_job(conn, sheet_id, 3, "instagram.com")

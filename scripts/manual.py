@@ -245,9 +245,13 @@ def main():
                 notes = f.read()
         stored = random_name(ext)
         print(f"copying {name} -> {stored}")
+        # the hash is of the original, so a bad copy can't be published with a hash that matches it
+        original_hash = sha256(src)
         shutil.copy2(src, os.path.join(out, stored))
+        if sha256(os.path.join(out, stored)) != original_hash:
+            sys.exit(f"the copy of {name} doesn't match the original: delete {out} and run this again")
         files.append({"original": name, "stored": stored, "ext": ext, "size": os.path.getsize(src),
-                      "sha256": sha256(os.path.join(out, stored))})
+                      "sha256": original_hash})
 
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     page = build_page(entry, parse_notes(notes), notes, files, generated, git_commit())

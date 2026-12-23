@@ -24,6 +24,11 @@ Read-only commands are fine (logs, `journalctl`, `df`, `SELECT`). Anything that 
 installs, `INSERT`/`UPDATE`/`DELETE`, `scripts/job_queue/*.sh`) needs my go-ahead in that message; otherwise give me
 the exact command. Never read a VM's `secrets/` or `.env`.
 
+## Source control
+
+Don't commit unless I ask for it in that message (this overrides my global instructions). Leave changes uncommitted
+and say what changed. The same goes for push, pull and sync.
+
 ## Layout
 
 - `src/auto_archiver/core/` - the pipeline: `orchestrator.py` runs feeders, extractors, enrichers, databases,

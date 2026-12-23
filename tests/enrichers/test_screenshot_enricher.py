@@ -479,9 +479,8 @@ def test_log_facebook_login_state(mocker, caplog):
     driver.get_cookies.return_value = [{"name": "xs", "value": "secret2"}]
     with caplog.at_level("INFO"):
         log_facebook_login_state(driver, jar)
-    assert "c_user: file=expires 2027-01-01, after_load=gone" in caplog.text
-    assert "xs: file=no expiry, after_load=present" in caplog.text
-    assert "final_url=https://www.facebook.com/checkpoint/ title='Facebook'" in caplog.text
+    assert "in_file=['c_user expires 2027-01-01', 'xs expires unknown'] in_browser=['xs']" in caplog.text
+    assert "final_url='https://www.facebook.com/checkpoint/' title='Facebook'" in caplog.text
     assert "secret" not in caplog.text
 
 

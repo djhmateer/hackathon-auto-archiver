@@ -116,6 +116,9 @@ def clean(url: str) -> str:
     # DM 9th Nov 26 - bare idf.il doesn't resolve in DNS (from our servers or Wayback's), only www.idf.il does
     if parsed.netloc.lower() == "idf.il":
         parsed = parsed._replace(netloc="www.idf.il")
+    # DM 23rd Dec 26 - the Facebook cookies are only set up for www.facebook.com, so these came back logged out
+    if parsed.netloc.lower() in ("web.facebook.com", "m.facebook.com"):
+        parsed = parsed._replace(netloc="www.facebook.com")
     return parsed.geturl()
 
 

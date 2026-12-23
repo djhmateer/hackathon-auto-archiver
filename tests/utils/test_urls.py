@@ -258,3 +258,16 @@ def test_site_for_hostname(hostname, site):
 )
 def test_clean_adds_www_to_bare_idf_il(input_url, expected_url):
     assert clean(input_url) == expected_url
+
+
+@pytest.mark.parametrize(
+    "url,cleaned",
+    [
+        ("https://web.facebook.com/page1/posts/123", "https://www.facebook.com/page1/posts/123"),
+        ("https://m.facebook.com/story.php?story_fbid=1&id=2", "https://www.facebook.com/story.php?story_fbid=1&id=2"),
+        ("https://www.facebook.com/page1/posts/123", "https://www.facebook.com/page1/posts/123"),
+        ("https://example.com/web.facebook.com", "https://example.com/web.facebook.com"),
+    ],
+)
+def test_clean_sends_facebooks_other_hosts_to_www(url, cleaned):
+    assert clean(url) == cleaned

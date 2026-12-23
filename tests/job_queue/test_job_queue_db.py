@@ -121,7 +121,7 @@ def test_a_site_in_site_limits_runs_up_to_its_limit_at_once(conn, site, claimed)
 
 
 def test_a_site_with_a_gap_starts_no_job_within_it(conn):
-    # instagram.com's migration gap is 15 minutes, and its limit of 3 leaves room for both at once
+    # instagram.com's migration gap is 3 minutes, and its limit of 3 leaves room for both at once
     sheet_id = add_sheet(conn)
     first = add_job(conn, sheet_id, row=2, domain="instagram.com")
     add_job(conn, sheet_id, row=3, domain="instagram.com")
