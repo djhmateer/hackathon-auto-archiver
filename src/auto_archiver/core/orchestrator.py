@@ -46,7 +46,7 @@ from .config import (
 from .module import ModuleFactory, LazyBaseModule
 from . import validators, Feeder, Extractor, Database, Storage, Formatter, Enricher
 from .consts import MODULE_TYPES, SetupError
-from auto_archiver.utils.url import check_url_or_raise, clean, domain_for_url
+from auto_archiver.utils.url import check_url_or_raise, clean, domain_for_url, site_for_hostname
 from auto_archiver.job_queue.stage import row_kill_seconds, set_result, set_stage, step_result
 
 if TYPE_CHECKING:
@@ -73,6 +73,9 @@ KILL_REPORT_SECONDS = 60
 # DM 25th Oct 26 - these sites time out connecting from our servers' IPs, so a row took ~18 min and only Wayback worked
 # DM 29th Oct 26 - all reachable again, list kept empty in case a site gets blocked again
 IP_BLOCKED_SITES = []
+# DM 26th Dec 26 - idf.il's Imperva blocks the WACZ crawl if yt-dlp and the screenshot visit the page seconds before it,
+# but let the same crawl through on its own, so these sites are crawled first
+WACZ_FIRST_SITES = ["idf.il"]
 # modules that fetch the site themselves - skipped while it's blocked; Wayback etc. go via a third party so still run
 SKIP_WHEN_IP_BLOCKED = [
     "generic_extractor",
@@ -936,6 +939,9 @@ Here's how that would look: \n\nsteps:\n  extractors:\n  - [your_extractor_name_
             result.add_status_note("aa IP blocked")
             extractors = [a for a in extractors if a.name not in SKIP_WHEN_IP_BLOCKED]
             enrichers = [e for e in enrichers if e.name not in SKIP_WHEN_IP_BLOCKED]
+
+        if site_for_hostname(urlparse(url).hostname or "") in WACZ_FIRST_SITES:
+            extractors = sorted(extractors, key=lambda a: a.name != "wacz_extractor_enricher")  # the rest keep their order
 
         # 3 - call extractors until one succeeds
         for a in extractors:

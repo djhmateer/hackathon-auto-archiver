@@ -422,15 +422,18 @@ def test_stuck_sheet_does_not_stop_the_kill(mocker):
     never.set()
 
 
-def _archive_with_named_modules(mocker, url):
-    """runs archive() with mock extractors/enrichers named like the real ones, returning the result and the names run"""
+def _archive_with_named_modules(mocker, url, last_extractor=None):
+    """
+    runs archive() with mock extractors/enrichers named like the real ones, returning the result and the names run.
+    last_extractor is (name, what its download returns)
+    """
     ran = []
 
-    def module(name):
+    def module(name, downloaded=False):
         m = mocker.Mock()
         m.name = name
         m.sanitize_url.side_effect = lambda u: u
-        m.download.side_effect = lambda item: ran.append(name) or False
+        m.download.side_effect = lambda item: ran.append(name) or downloaded
         m.enrich.side_effect = lambda item: ran.append(name)
         return m
 
@@ -438,6 +441,8 @@ def _archive_with_named_modules(mocker, url):
     o.config = {}
     o.disconnect_vpn = mocker.Mock()
     o.extractors = [module("generic_extractor"), module("wayback_extractor_enricher")]
+    if last_extractor:
+        o.extractors.append(module(*last_extractor))
     o.enrichers = [module("screenshot_enricher"), module("hash_enricher")]
     o.databases, o.storages = [], []
     o.formatters = [mocker.Mock(format=mocker.Mock(return_value=None))]
@@ -457,6 +462,28 @@ def test_reachable_site_runs_all_modules(mocker):
     assert ran == ["generic_extractor", "wayback_extractor_enricher", "screenshot_enricher", "hash_enricher"]
     assert result.get_status_notes() == []
     connect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url, wacz_works, expected",
+    [
+        ("https://www.idf.il/123456", True, ["wacz_extractor_enricher"]),
+        (
+            "https://www.idf.il/123456",
+            False,
+            ["wacz_extractor_enricher", "generic_extractor", "wayback_extractor_enricher"],
+        ),
+        (
+            "https://notidf.il/123456",
+            True,
+            ["generic_extractor", "wayback_extractor_enricher", "wacz_extractor_enricher"],
+        ),
+    ],
+)
+def test_wacz_first_site_is_crawled_before_anything_else_visits_it(mocker, url, wacz_works, expected):
+    downloaded = Metadata().success("wacz") if wacz_works else False
+    _, ran = _archive_with_named_modules(mocker, url, last_extractor=("wacz_extractor_enricher", downloaded))
+    assert ran == [*expected, "screenshot_enricher", "hash_enricher"]
 
 
 def test_extractor_can_stop_the_other_extractors_and_enrichers(mocker):

@@ -1578,6 +1578,16 @@ def test_cloudflare_challenge_fails_the_extractor_keeping_the_note(wacz_enricher
     assert item.get_context("wacz_failed")
 
 
+def test_a_crawl_blocked_as_an_extractor_isnt_run_again_as_an_enricher(wacz_enricher, mocker, tmp_path) -> None:
+    _crawl_a_cloudflare_challenge(wacz_enricher, mocker, tmp_path)
+    crawl = mocker.patch("subprocess.run")
+    item = Metadata().set_url(IPC_URL)
+
+    wacz_enricher.download(item)
+    assert wacz_enricher.enrich(item) is False
+    crawl.assert_called_once()
+
+
 IDF_URL = (
     "https://www.idf.il/en/mini-sites/idf-press-releases-israel-at-war/march-25-pr/"
     "the-36th-division-began-preparing-for-operations-in-the-southern-command/"
