@@ -42,7 +42,9 @@ def job_outcome(item: Metadata) -> str:
         return "nothing_archived"
     if not item.is_success():
         # not 'screenshot blocked by site', as that's only the screenshot
-        blocked = any(note.startswith("blocked by") or note == "aa IP blocked" for note in notes)
+        blocked = any(
+            note.startswith(("WACZ crawl blocked", "blocked by")) or note == "aa IP blocked" for note in notes
+        )
         return "blocked" if blocked else "nothing_archived"
     if notes or item.get_store_failures():
         return "partial"

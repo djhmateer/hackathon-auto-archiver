@@ -87,9 +87,9 @@ def test_done_saves_the_result_cells(conn, module, caplog):
     [
         ("vimeo", [], 0, "success"),
         ("vimeo", [], 2, "partial"),
-        ("wayback", ["blocked by site - HTTP 403"], 0, "partial"),
+        ("wayback", ["WACZ crawl blocked by site - HTTP 403"], 0, "partial"),
         ("wacz", ["screenshot blocked by site"], 0, "partial"),
-        (None, ["blocked by site - please requeue", "screenshot blocked by site"], 0, "blocked"),
+        (None, ["WACZ crawl blocked by site - please requeue", "screenshot blocked by site"], 0, "blocked"),
         (None, ["blocked by Cloudflare challenge"], 0, "blocked"),
         (None, ["aa IP blocked"], 0, "blocked"),
         (None, ["screenshot blocked by site"], 0, "nothing_archived"),
@@ -121,21 +121,21 @@ def finish_blocked(conn, module, url, note):
 
 @pytest.mark.parametrize("url", ["https://www.idf.il/123456", "https://idf.il/123456"])
 def test_a_block_asking_for_a_requeue_on_idf_il_raises_an_alert(conn, module, url):
-    alerts = finish_blocked(conn, module, url, "blocked by site - please requeue")
+    alerts = finish_blocked(conn, module, url, "WACZ crawl blocked by site - please requeue")
     assert [a["kind"] for a in alerts] == ["site_blocked"]
     first_line, rest = alerts[0]["message"].split("\n", 1)
     assert first_line == "idf.il blocked tab tab1 row 2. Clear the row's status to archive it again"
     assert f"URL: {url}" in rest
-    assert "Status: no archiver (blocked by site - please requeue)" in rest
+    assert "Status: no archiver (WACZ crawl blocked by site - please requeue)" in rest
 
 
 @pytest.mark.parametrize(
     "url, note",
     [
         # another site
-        (URL, "blocked by site - please requeue"),
+        (URL, "WACZ crawl blocked by site - please requeue"),
         # a block that a requeue won't get past
-        ("https://www.idf.il/123456", "blocked by site - HTTP 403"),
+        ("https://www.idf.il/123456", "WACZ crawl blocked by site - HTTP 403"),
         ("https://www.idf.il/123456", "screenshot blocked by site"),
     ],
 )
@@ -195,7 +195,7 @@ def test_a_facebook_job_that_worked_pauses_nothing(conn, module):
 
 
 INSTAGRAM_URL = "https://www.instagram.com/p/<post_id>/"
-RATE_LIMITED = "blocked by site - HTTP 429 - please requeue"
+RATE_LIMITED = "WACZ crawl blocked by site - HTTP 429 - please requeue"
 
 
 def finish_with_note(conn, module, url, domain, note):
@@ -232,7 +232,7 @@ def test_a_rate_limited_instagram_job_pauses_instagram_clears_its_status_and_rai
         (URL, "example.com", RATE_LIMITED),
         # an Instagram job that worked, or was blocked in a way a pause won't help
         (INSTAGRAM_URL, "instagram.com", None),
-        (INSTAGRAM_URL, "instagram.com", "blocked by site - HTTP 403"),
+        (INSTAGRAM_URL, "instagram.com", "WACZ crawl blocked by site - HTTP 403"),
     ],
 )
 def test_no_pause_for_other_sites_or_notes(conn, module, url, domain, note):

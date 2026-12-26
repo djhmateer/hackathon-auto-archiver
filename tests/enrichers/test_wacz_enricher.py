@@ -818,8 +818,8 @@ def _write_crawl_output(tmp_path, collection, pages):
 @pytest.mark.parametrize(
     "status,notes",
     [
-        (403, ["blocked by site - HTTP 403"]),
-        (429, ["blocked by site - HTTP 429 - please requeue"]),  # eg Instagram's, as it isn't retried
+        (403, ["WACZ crawl blocked by site - HTTP 403"]),
+        (429, ["WACZ crawl blocked by site - HTTP 429 - please requeue"]),  # eg Instagram's, as it isn't retried
         (404, ["site returned HTTP 404"]),
         (200, []),
     ],
@@ -873,10 +873,10 @@ def test_instagram_unavailable_page_noted_in_status(wacz_enricher, mocker, url, 
 @pytest.mark.parametrize(
     "status,notes",
     [
-        (429, ["blocked by site - HTTP 429 - please requeue"]),
-        (503, ["blocked by site - HTTP 503 - please requeue"]),
-        (200, ["blocked by site - please requeue"]),  # eg an Imperva page matched by --rateLimitOnMatch
-        (403, ["blocked by site - HTTP 403"]),  # an older crawler image still retries 403s
+        (429, ["WACZ crawl blocked by site - HTTP 429 - please requeue"]),
+        (503, ["WACZ crawl blocked by site - HTTP 503 - please requeue"]),
+        (200, ["WACZ crawl blocked by site - please requeue"]),  # eg an Imperva page matched by --rateLimitOnMatch
+        (403, ["WACZ crawl blocked by site - HTTP 403"]),  # an older crawler image still retries 403s
         (None, []),
     ],
 )
@@ -904,8 +904,8 @@ def test_download_failure_keeps_blocked_note(wacz_enricher, mocker, tmp_path, st
 @pytest.mark.parametrize(
     "status,notes",
     [
-        (429, ["blocked by site - HTTP 429 - please requeue"]),
-        (503, ["blocked by site - HTTP 503 - please requeue"]),
+        (429, ["WACZ crawl blocked by site - HTTP 429 - please requeue"]),
+        (503, ["WACZ crawl blocked by site - HTTP 503 - please requeue"]),
         (404, []),  # eg a deleted post: not a block
     ],
 )

@@ -743,7 +743,7 @@ def set_stage_progress(conn: psycopg.Connection, job_id: int, stage: str) -> Non
 
 
 def set_stage_result(conn: psycopg.Connection, job_id: int, step: str, result: str, detail: str) -> None:
-    """What the running job's current step achieved, eg ('blocked', 'blocked by site - HTTP 403'). See migration 015"""
+    """What the running job's current step achieved, eg ('blocked', 'WACZ crawl blocked by site'). See migration 015"""
     conn.execute(
         """
         UPDATE job_stages SET result = %s, detail = %s

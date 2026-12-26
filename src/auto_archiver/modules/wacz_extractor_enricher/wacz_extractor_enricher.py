@@ -291,12 +291,12 @@ class WaczExtractorEnricher(Enricher, Extractor):
                 # temporary (idf.il's Imperva blocks lifted within hours), so ask for a requeue. Not for a 403 (an older
                 # crawler image without --rateLimitStatusCodes still retries it), as that block is usually permanent
                 if status < 400:
-                    to_enrich.add_status_note("blocked by site - please requeue")
+                    to_enrich.add_status_note("WACZ crawl blocked by site - please requeue")
                 elif status in (429, 503):
-                    to_enrich.add_status_note(f"blocked by site - HTTP {status} - please requeue")
+                    to_enrich.add_status_note(f"WACZ crawl blocked by site - HTTP {status} - please requeue")
                     self._log_rate_limited_response_headers(collection_dir)
                 else:
-                    to_enrich.add_status_note(f"blocked by site - HTTP {status}")
+                    to_enrich.add_status_note(f"WACZ crawl blocked by site - HTTP {status}")
             self._log_instagram_crawl(collection_dir, url)
             return False
         except Exception as e:
@@ -340,10 +340,10 @@ class WaczExtractorEnricher(Enricher, Extractor):
                         # DM 17th Dec 26 - a 429/503 only gets here for a site not retrying it (Instagram's 429s,
                         # see --rateLimitStatusCodes), so it's noted as the crawler's own retries would be
                         if status in (429, 503):
-                            note = f"blocked by site - HTTP {status} - please requeue"
+                            note = f"WACZ crawl blocked by site - HTTP {status} - please requeue"
                             self._log_rate_limited_response_headers(collection_dir)
                         elif status in (401, 403):
-                            note = f"blocked by site - HTTP {status}"
+                            note = f"WACZ crawl blocked by site - HTTP {status}"
                         else:
                             note = f"site returned HTTP {status}"
                         logger.warning(f"WACZ of {url} is of the page the site returned instead: {note}")

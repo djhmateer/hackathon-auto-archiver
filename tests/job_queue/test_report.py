@@ -69,7 +69,7 @@ def test_job_problems_are_listed_with_their_ids(conn):
         "Archive failed - killed",
         error="- still running after 185 minutes, killed",
     )
-    run_job(conn, sheet_id, 4, "site3.com", "done", "no archiver (blocked by site - please requeue)")
+    run_job(conn, sheet_id, 4, "site3.com", "done", "no archiver (WACZ crawl blocked by site - please requeue)")
     unstored = run_job(conn, sheet_id, 5, "site4.com", result={"store_failures": 1})
     subject, body = build(conn)
     assert subject.endswith(": 4 problem(s)")

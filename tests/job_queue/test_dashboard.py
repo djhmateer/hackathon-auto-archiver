@@ -192,9 +192,9 @@ def test_peaks_keep_the_lowest_memory_and_disk_of_the_jobs_own_worker(conn):
 def test_finished_jobs_show_the_sheet_status_and_blocks_are_yellow(conn):
     sheet_id = add_sheet(conn)
     finish(conn, run_job(conn, sheet_id, 2, "site1.com"), "done", "wacz: success")
-    finish(conn, run_job(conn, sheet_id, 3, "site2.com"), "done", "no archiver (blocked by site - please requeue)")
+    finish(conn, run_job(conn, sheet_id, 3, "site2.com"), "done", "no archiver (WACZ crawl blocked by site - please requeue)")
     lines = dashboard.recent(conn)
-    assert f"{YELLOW}no archiver (blocked by site" in lines[1]  # newest first
+    assert f"{YELLOW}no archiver (WACZ crawl blocked by site" in lines[1]  # newest first
     assert f"{GREEN}wacz: success" in lines[2]
     assert "https://" not in "\n".join(lines)  # only the domain
 
@@ -496,7 +496,7 @@ def test_sites_count_done_failed_and_blocked(conn):
     sheet_id = add_sheet(conn)
     finish(conn, run_job(conn, sheet_id, 2, "site1.com"), "done", "wacz: success")
     finish(conn, run_job(conn, sheet_id, 3, "site1.com"), "failed", "Archive failed no archiver")
-    finish(conn, run_job(conn, sheet_id, 4, "site1.com"), "done", "no archiver (blocked by site - please requeue)")
+    finish(conn, run_job(conn, sheet_id, 4, "site1.com"), "done", "no archiver (WACZ crawl blocked by site - please requeue)")
     finish(conn, run_job(conn, sheet_id, 5, "site2.com"), "done", "wacz: success")
     lines = dashboard.sites(conn)
     plain = [re.sub(r"\033\[\d+m", "", line) for line in lines]
@@ -545,7 +545,7 @@ def test_failures_lists_only_failed_and_blocked_jobs(conn):
     sheet_id = add_sheet(conn)
     finish(conn, run_job(conn, sheet_id, 2, "site1.com"), "done", "wacz: success")
     finish(conn, run_job(conn, sheet_id, 3, "site2.com"), "failed", "Archive failed no archiver")
-    finish(conn, run_job(conn, sheet_id, 4, "site3.com"), "done", "no archiver (blocked by site - please requeue)")
+    finish(conn, run_job(conn, sheet_id, 4, "site3.com"), "done", "no archiver (WACZ crawl blocked by site - please requeue)")
     screen = "\n".join(dashboard.failures(conn))
     assert "site1.com" not in screen
     assert "row 3 site2.com" in screen and "row 4 site3.com" in screen
@@ -586,10 +586,10 @@ def results(conn, job_id) -> list[tuple]:
 def test_set_result_saves_what_the_current_step_achieved(conn, monkeypatch):
     job = start_work(conn, add_sheet(conn), 2, monkeypatch)
     set_stage("wacz_extractor_enricher")
-    set_result("blocked", "blocked by site - HTTP 403")
+    set_result("blocked", "WACZ crawl blocked by site - HTTP 403")
     set_stage("hash_enricher")
     assert results(conn, job["id"]) == [
-        ("wacz_extractor_enricher", "blocked", "blocked by site - HTTP 403"),
+        ("wacz_extractor_enricher", "blocked", "WACZ crawl blocked by site - HTTP 403"),
         ("hash_enricher", None, None),
     ]
 
@@ -616,7 +616,7 @@ def test_set_result_does_nothing_outside_a_queue_job(conn, monkeypatch):
             ["3 Instagram item(s) failed to download - see logs"],
             ("partial", "3 Instagram item(s) failed to download - see logs"),
         ),
-        (True, ["blocked by site - HTTP 403"], ("blocked", "blocked by site - HTTP 403")),
+        (True, ["WACZ crawl blocked by site - HTTP 403"], ("blocked", "WACZ crawl blocked by site - HTTP 403")),
         (True, ["screenshot blocked by site"], ("blocked", "screenshot blocked by site")),
         (False, ["blocked by Cloudflare challenge"], ("blocked", "blocked by Cloudflare challenge")),
         (False, [], ("failed", "found nothing to archive")),

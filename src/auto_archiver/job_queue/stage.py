@@ -60,7 +60,10 @@ def step_result(worked: bool, new_notes: list[str], failure: str = "") -> tuple[
     A step's (result, detail) for job_stages, from whether it worked and the status notes it added, which are the
     same wording as the sheet's status text. failure is the detail when it didn't work and added no note
     """
-    if any(note.startswith(("blocked by", "screenshot blocked")) or note == "aa IP blocked" for note in new_notes):
+    if any(
+        note.startswith(("WACZ crawl blocked", "blocked by", "screenshot blocked")) or note == "aa IP blocked"
+        for note in new_notes
+    ):
         result = "blocked"
     elif not worked:
         result = "failed"
