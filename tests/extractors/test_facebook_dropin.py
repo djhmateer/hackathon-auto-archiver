@@ -9,7 +9,12 @@ import pytest
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor.facebook import FacebookIE
 
-from auto_archiver.modules.generic_extractor.facebook import Facebook, delivery_video_info, find_delivery_video
+from auto_archiver.modules.generic_extractor.facebook import (
+    MAX_PAGE_VIDEOS,
+    Facebook,
+    delivery_video_info,
+    find_delivery_videos,
+)
 
 VIDEO_ID = "366781063112545"
 VIDEO_URL = f"https://www.facebook.com/100072539833653/videos/{VIDEO_ID}/"
@@ -106,14 +111,15 @@ def ie():
 def test_finds_the_video_with_the_urls_id():
     # eg a "more videos" one alongside it
     page = _page(_video("111"), _video(VIDEO_ID), _video("222", with_delivery=False))
-    assert find_delivery_video(page, VIDEO_ID)["id"] == VIDEO_ID
-    assert find_delivery_video(page, "999") is None
+    assert [v["id"] for v in find_delivery_videos(page, VIDEO_ID)] == [VIDEO_ID]
+    assert find_delivery_videos(page, "999") == []
 
 
-@pytest.mark.parametrize("videos, found", [((VIDEO_ID,), VIDEO_ID), ((VIDEO_ID, "111"), None), ((), None)])
-def test_without_a_video_id_only_the_only_video(videos, found):
-    video = find_delivery_video(_page(*(_video(v) for v in videos)), None)
-    assert (video or {}).get("id") == found
+# the last has the same video twice
+@pytest.mark.parametrize("on_page, found", [([VIDEO_ID, "111"], [VIDEO_ID, "111"]), ([], []), (["111", "111"], ["111"])])
+def test_without_a_video_id_finds_every_video(on_page, found):
+    videos = find_delivery_videos(_page(*(_video(v) for v in on_page)), None)
+    assert [v["id"] for v in videos] == found
 
 
 def test_delivery_video_info_has_the_formats_yt_dlp_would(ie):
@@ -147,13 +153,30 @@ def test_extract_post_keeps_the_video_for_create_metadata(ie):
 
     post = Facebook().extract_post(VIDEO_URL, ie)
 
-    assert post["_delivery_video"]["id"] == VIDEO_ID
+    assert [v["id"] for v in post["_delivery_videos"]] == [VIDEO_ID]
 
 
-def test_extract_post_without_a_video(ie):
+def test_extract_post_limits_the_videos_and_logs_the_rest(ie, caplog):
+    # nested in one script, so also that they're in the page's order
+    ids = [str(n) for n in range(1, MAX_PAGE_VIDEOS + 3)]
+    ie._download_webpage = Mock(return_value=_page({"nodes": [{"media": _video(i)} for i in ids]}))
+
+    with caplog.at_level("INFO"):
+        post = Facebook().extract_post("https://www.facebook.com/<page>/posts/1", ie)
+
+    assert [v["id"] for v in post["_delivery_videos"]] == ids[:MAX_PAGE_VIDEOS]
+    assert f"looking for any video: found {len(ids)} for" in caplog.text
+    warning = next(r.getMessage() for r in caplog.records if r.levelname == "WARNING")
+    assert "6 (89s), 7 (89s)" in warning
+
+
+def test_extract_post_without_a_video(ie, caplog):
     ie._download_webpage = Mock(return_value=_page(_video(VIDEO_ID, with_delivery=False)))
 
-    assert "_delivery_video" not in Facebook().extract_post(VIDEO_URL, ie)
+    with caplog.at_level("INFO"):
+        assert "_delivery_videos" not in Facebook().extract_post(VIDEO_URL, ie)
+
+    assert f"looking for video {VIDEO_ID}: found 0 for" in caplog.text
 
 
 def test_extract_post_profile_url_without_an_id(ie):
@@ -171,7 +194,7 @@ def test_create_metadata_downloads_the_video(tmp_path):
     ydl.prepare_filename.return_value = str(video_file)
     ie = FacebookIE(YoutubeDL({"quiet": True}))
     ie._downloader = ydl
-    post = {"title": "Mahmoud AlQayed", "_delivery_video": _video(VIDEO_ID)}
+    post = {"title": "Mahmoud AlQayed", "_delivery_videos": [_video(VIDEO_ID)]}
 
     result = Facebook().create_metadata(post, ie, Mock(), VIDEO_URL)
 
@@ -180,7 +203,7 @@ def test_create_metadata_downloads_the_video(tmp_path):
     assert [m.filename for m in result.media] == [str(video_file)]
     assert result.media[0].get("duration") == 89.32
     # taken out, so it isn't saved with the archive; the id and thumbnail are for add_metadata's thumbnail download
-    assert "_delivery_video" not in post
+    assert "_delivery_videos" not in post
     assert post["id"] == VIDEO_ID
     assert post["thumbnail"].startswith(f"https://scontent.xx.fbcdn.net/v/{VIDEO_ID}_n.jpg")
 
@@ -192,10 +215,33 @@ def test_create_metadata_download_failure_keeps_the_post(tmp_path):
     ydl.prepare_filename.return_value = str(tmp_path / f"{VIDEO_ID}.mp4")
     ie = FacebookIE(YoutubeDL({"quiet": True}))
     ie._downloader = ydl
-    post = {"title": "Mahmoud AlQayed", "_delivery_video": _video(VIDEO_ID)}
+    post = {"title": "Mahmoud AlQayed", "_delivery_videos": [_video(VIDEO_ID)]}
 
     result = Facebook().create_metadata(post, ie, Mock(), VIDEO_URL)
 
     assert result.media == []
     assert result.get_title() == "Mahmoud AlQayed"
     assert "id" not in post
+
+
+def test_create_metadata_downloads_every_video_even_if_one_fails(tmp_path, caplog):
+    def download(info, download):
+        if info["id"] == "111":
+            raise ValueError("bad video")
+        (tmp_path / f"{info['id']}.mp4").write_bytes(b"mp4")
+        return {**info, "ext": "mp4"}
+
+    ydl = Mock()
+    ydl.process_ie_result.side_effect = download
+    ydl.prepare_filename.side_effect = lambda info: str(tmp_path / f"{info['id']}.mp4")
+    ie = FacebookIE(YoutubeDL({"quiet": True}))
+    ie._downloader = ydl
+    post = {"title": "A post", "_delivery_videos": [_video("111"), _video(VIDEO_ID), _video("222")]}
+
+    result = Facebook().create_metadata(post, ie, Mock(), "https://www.facebook.com/<page>/posts/1")
+
+    assert [m.filename for m in result.media] == [str(tmp_path / f"{VIDEO_ID}.mp4"), str(tmp_path / "222.mp4")]
+    # the cover is the first one downloaded
+    assert post["id"] == VIDEO_ID
+    assert VIDEO_ID in post["thumbnail"]
+    assert "Facebook video 111 in https://www.facebook.com/<page>/posts/1 failed to download: ValueError('bad video')" in caplog.text

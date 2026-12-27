@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import time
 import urllib.parse
 from .dropin import GenericDropin
 from auto_archiver.core.metadata import Metadata
@@ -136,15 +138,22 @@ def _extract_metadata(self, webpage, video_id):
 # without their video. So find the video in the page, and download its formats with yt-dlp
 VIDEO_ID_IN_URL = re.compile(r"/videos/(?:[^/?#]+/)?(\d+)|[?&]v=(\d+)")
 RELAY_DATA = re.compile(r"data-sjs>(\{.*?\})</script>")
+# DM 27th Dec 26 - most videos to download from a page when its url doesn't say which is the post's, as most are ~1 MB but
+# one was 3.4 GB. The rest are logged
+MAX_PAGE_VIDEOS = 5
 
 
 def _delivery_result(video: dict) -> dict:
     return traverse_obj(video, ("videoDeliveryResponseFragment", "videoDeliveryResponseResult", {dict})) or {}
 
 
-def find_delivery_video(webpage: str, video_id: str | None) -> dict | None:
-    """the video (with videoDeliveryResponseFragment) in the page's relay data with id video_id, or the only one if
-    video_id isn't known (eg a /posts/ url). None if there isn't one"""
+def _delivery_id(video: dict) -> str:
+    return str(video.get("id") or video.get("videoId") or "unknown")
+
+
+def find_delivery_videos(webpage: str, video_id: str | None) -> list[dict]:
+    """the video (with videoDeliveryResponseFragment) in the page's relay data with id video_id, or all of them, in the
+    page's order, if video_id isn't known (eg a /posts/ url)"""
     videos = {}
     for raw in RELAY_DATA.findall(webpage):
         try:
@@ -155,19 +164,21 @@ def find_delivery_video(webpage: str, video_id: str | None) -> dict | None:
             node = stack.pop()
             if isinstance(node, dict):
                 if _delivery_result(node):
-                    videos.setdefault(str(node.get("id") or node.get("videoId") or ""), node)
-                stack.extend(node.values())
+                    videos.setdefault(_delivery_id(node), node)
+                stack.extend(reversed(node.values()))
             elif isinstance(node, list):
-                stack.extend(node)
+                stack.extend(reversed(node))
     if video_id:
-        return videos.get(video_id)
-    return next(iter(videos.values())) if len(videos) == 1 else None
+        return [videos[video_id]] if video_id in videos else []
+    # DM 27th Dec 26 - all of them, as nothing says which is the post's, and one too many is better than missing it. Some
+    # can be unrelated, eg suggested by Facebook. It was none if there were several
+    return list(videos.values())
 
 
 def delivery_video_info(ie: FacebookIE, video: dict, url: str, title: str | None = None) -> dict | None:
     """a yt-dlp info dict for the video, with its formats as yt-dlp's FacebookIE would build them. None if it has none"""
     result = _delivery_result(video)
-    video_id = str(video.get("id") or video.get("videoId"))
+    video_id = _delivery_id(video)
     formats = []
     mpd_urls = traverse_obj(result, ("dash_manifest_urls", ..., "manifest_url", {url_or_none}))
     for idx, manifest in enumerate(traverse_obj(result, ("dash_manifests", lambda _, v: v["manifest_xml"]))):
@@ -226,9 +237,16 @@ class Facebook(GenericDropin):
 
         video_id_match = VIDEO_ID_IN_URL.search(url)
         video_id = video_id_match and (video_id_match.group(1) or video_id_match.group(2))
-        if video := find_delivery_video(webpage, video_id):
-            # taken out again in create_metadata, so it isn't saved with the archive
-            post_data["_delivery_video"] = video
+        videos = find_delivery_videos(webpage, video_id)
+        described = [f"{_delivery_id(v)} ({(v.get('playable_duration_in_ms') or 0) / 1000:.0f}s)" for v in videos]
+        # also when there are none, so the logs show it looked
+        wanted = f"video {video_id}" if video_id else "any video"
+        logger.info(f"Facebook page data, looking for {wanted}: found {len(videos)} for {url}: {', '.join(described)}")
+        if skipped := described[MAX_PAGE_VIDEOS:]:
+            logger.warning(f"Facebook videos over the limit of {MAX_PAGE_VIDEOS}, skipped for {url}: {', '.join(skipped)}")
+        if videos:
+            # taken out again in create_metadata, so they aren't saved with the archive
+            post_data["_delivery_videos"] = videos[:MAX_PAGE_VIDEOS]
         return post_data
 
     def create_metadata(self, post: dict, ie_instance: FacebookIE, archiver, url):
@@ -237,8 +255,12 @@ class Facebook(GenericDropin):
         result.set_title(post.get("title", ""))
         result.set("author", post.get("uploader", ""))
         result.set_url(url)
-        if video := post.pop("_delivery_video", None):
-            self._download_delivery_video(video, post, ie_instance, url, result)
+        for video in post.pop("_delivery_videos", []):
+            try:
+                self._download_delivery_video(video, post, ie_instance, url, result)
+            except Exception as e:
+                # one video mustn't lose the others
+                logger.warning(f"Facebook video {_delivery_id(video)} in {url} failed to download: {e!r}")
         return result
 
     @staticmethod
@@ -246,9 +268,10 @@ class Facebook(GenericDropin):
         """downloads the video yt-dlp couldn't parse from the page, from its formats in the page's relay data"""
         info = delivery_video_info(ie_instance, video, url, post.get("title"))
         if not info:
-            logger.warning(f"Facebook video in {url} has no formats in the page's video data")
+            logger.warning(f"Facebook video {_delivery_id(video)} in {url} has no formats in the page's video data")
             return
         ydl = ie_instance._downloader
+        started = time.monotonic()
         try:
             downloaded = ydl.process_ie_result(info, download=True) or info
         except MaxDownloadsReached:
@@ -262,10 +285,14 @@ class Facebook(GenericDropin):
             if downloaded.get(key):
                 media.set(key, downloaded[key])
         result.add_media(media)
-        # for add_metadata, which downloads the thumbnail named after the video
-        post["id"] = info["id"]
-        post["thumbnail"] = info.get("thumbnail") or post.get("thumbnail")
-        logger.info(f"Facebook video {info['id']}: yt-dlp couldn't parse {url}, downloaded it from the page's video data")
+        # for add_metadata, which downloads one thumbnail, named after its video: the first
+        if len(result.media) == 1:
+            post["id"] = info["id"]
+            post["thumbnail"] = info.get("thumbnail") or post.get("thumbnail")
+        logger.info(
+            f"Facebook video {info['id']}: yt-dlp couldn't parse {url}, downloaded it from the page's video data "
+            f"({os.path.getsize(filename) / 1e6:.1f} MB in {time.monotonic() - started:.0f}s)"
+        )
 
     def suitable(self, url, info_extractor: FacebookIE):
         # This Generic Dropin is causing problems with FB reels
