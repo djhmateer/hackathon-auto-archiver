@@ -14,14 +14,28 @@ from zipfile import ZipFile
 from urllib.parse import parse_qs, urljoin, urlparse
 from bs4 import BeautifulSoup
 from PIL import Image
+import pytesseract
 from auto_archiver.utils.custom_logger import logger
 from warcio.archiveiterator import ArchiveIterator
 
 from auto_archiver.core import Media, Metadata
 from auto_archiver.core import Extractor, Enricher
 from auto_archiver.utils import url as UrlUtil, random_str
-from auto_archiver.modules.screenshot_enricher.screenshot_enricher import check_screenshot_for_facebook_issues
 
+FACEBOOK_WARNING_PHRASES = [
+    "we suspect automated behaviour",
+    "we suspect automated behavior",
+    "your account has been disabled",
+    "log in to facebook",
+    "you must log in to continue",
+    "confirm that this is your account",
+    "we locked your account",
+    # DM 30th Sep 26 - logged out login wall, which has none of the phrases above
+    "see more on facebook",
+    "create new account",
+    "forgotten password",
+    "forgot password",
+]
 LOGIN_PAGE_TITLE = re.compile(r"\b(log ?in|sign ?in)\b", re.IGNORECASE)
 NOTIFICATION_COUNT_PREFIX = re.compile(r"^\(\d+\)\s*")
 # DM 11th Dec 26 - Instagram serves a removed (or private) post as an ordinary page saying so, so a crawl of it looked
@@ -94,6 +108,18 @@ def is_bare_site_name(title: str, url: str) -> bool:
     """True for titles like 'Instagram' or '(1) Instagram' on instagram.com - the site name says nothing about the post"""
     host = urlparse(url).netloc.lower().removeprefix("www.")
     return NOTIFICATION_COUNT_PREFIX.sub("", title).strip().lower() in host.split(".")
+
+
+def check_screenshot_for_facebook_issues(screenshot_file: str) -> list[str]:
+    """
+    Runs OCR on the screenshot and returns a list of any Facebook warning/login
+    phrases detected in the text.
+    Am keeping screenshots in secrets/fb-blocked folder
+    """
+    image = Image.open(screenshot_file)
+    text = pytesseract.image_to_string(image).lower()
+    logger.debug(f"OCR extracted text from {screenshot_file}: {text[:300]!r}")
+    return [phrase for phrase in FACEBOOK_WARNING_PHRASES if phrase in text]
 
 
 class WaczExtractorEnricher(Enricher, Extractor):
@@ -543,8 +569,10 @@ class WaczExtractorEnricher(Enricher, Extractor):
         diag["session"] = "unknown" if session_user is None else ("LOGGED_OUT" if session_user == "0" else "logged_in")
         if session_user == "0":
             logger.warning(f"FB browsertrix crawl was logged out (__user=0) for {url} - check the browsertrix profile {self.profile}")
+            # DM 27th Dec 26 - a FACEBOOK PROBLEM note pauses all Facebook jobs on the queue (QueueFeederDB._pause_reason)
+            to_enrich.add_status_note("FACEBOOK PROBLEM: WACZ crawl was logged out")
 
-        # DM 15th Oct 26 - login walls / blocks on the browsertrix screenshot, as the screenshot_enricher does for its own
+        # DM 15th Oct 26 - login walls / blocks on the browsertrix screenshot
         diag["screenshot_ocr"] = self._fb_screenshot_problems(to_enrich, url) if counter_screenshots else "no_screenshot"
 
         # DM 15th Oct 26 - Strategy 0 - a /photo page has its single full resolution image in its own wacz, so no set_id
@@ -815,7 +843,8 @@ class WaczExtractorEnricher(Enricher, Extractor):
 
     @staticmethod
     def _fb_screenshot_problems(to_enrich: Metadata, url: str) -> str:
-        """facebook login wall / block phrases OCR finds on the browsertrix screenshot, comma separated, or ok"""
+        """facebook login wall / block phrases OCR finds on the browsertrix screenshot, comma separated, or ok.
+        Any found are noted, which pauses Facebook on the queue"""
         screenshot = to_enrich.get_media_by_id("browsertrix-screenshot-0")
         try:
             phrases = check_screenshot_for_facebook_issues(screenshot.filename)
@@ -824,6 +853,7 @@ class WaczExtractorEnricher(Enricher, Extractor):
             return "ocr_failed"
         if phrases:
             logger.warning(f"Facebook browsertrix screenshot contains warning/login phrases {phrases} for {url}")
+            to_enrich.add_status_note(f"FACEBOOK PROBLEM: {', '.join(phrases)}")
             return ",".join(p.replace(" ", "_") for p in phrases)
         return "ok"
 

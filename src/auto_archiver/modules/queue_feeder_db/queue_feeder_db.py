@@ -188,8 +188,8 @@ class QueueFeederDB(Feeder, Database):
 
     def _pause_reason(self, item: Metadata) -> tuple[str, str, str] | None:
         """Why this job's site should stop being claimed, as (alert kind, what happened, what to do), or None"""
-        if (item.status or "").startswith("FACEBOOK PROBLEM"):
-            return "facebook_paused", "came back logged out", "Refresh the Facebook cookies"
+        if any(note.startswith("FACEBOOK PROBLEM") for note in item.get_status_notes()):
+            return "facebook_paused", "came back logged out", "Refresh the WACZ crawl's login (secrets/profile.tar.gz)"
         # more requests to a rate limited Instagram would put the WACZ crawl's logged in account at risk
         rate_limited = any("please requeue" in note for note in item.get_status_notes())
         if rate_limited and self.job["domain"] == "instagram.com":
@@ -198,8 +198,8 @@ class QueueFeederDB(Feeder, Database):
 
     def _pause_site(self, kind: str, what_happened: str, what_to_do: str, reason: str) -> None:
         """
-        DM 9th Dec 26 - a FACEBOOK PROBLEM status (the screenshot enricher saw Facebook's log in prompts) means the
-        Facebook cookies need refreshing, and every Facebook job until then comes back logged out.
+        DM 9th Dec 26 - a FACEBOOK PROBLEM note (the WACZ crawl was logged out, or its screenshot shows Facebook's log
+        in prompts) means profile.tar.gz needs refreshing, and every Facebook job until then comes back logged out.
         DM 17th Dec 26 - and once Instagram rate limits the WACZ crawl's account, every post page gets a 429 until it
         lifts, and more requests risk the account.
         So stop claiming the site's jobs (site_limits 0) and email the admin, who resumes them by setting the limit

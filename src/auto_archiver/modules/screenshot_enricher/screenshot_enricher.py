@@ -7,7 +7,6 @@ import io
 import re
 from urllib.parse import urlparse
 
-import pytesseract
 from PIL import Image
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
@@ -16,26 +15,6 @@ from selenium.webdriver.common.by import By
 from auto_archiver.core import Enricher
 from auto_archiver.utils import Webdriver, url as UrlUtil, random_str
 from auto_archiver.core import Media, Metadata
-
-FACEBOOK_WARNING_PHRASES = [
-    "we suspect automated behaviour",
-    "we suspect automated behavior",
-    "your account has been disabled",
-    "log in to facebook",
-    "you must log in to continue",
-    "confirm that this is your account",
-    "we locked your account",
-    # DM 30th Sep 26 - logged out login wall, which has none of the phrases above
-    "see more on facebook",
-    "create new account",
-    "forgotten password",
-    "forgot password",
-]
-
-# both are needed to be logged in
-FACEBOOK_LOGIN_COOKIES = ("c_user", "xs")
-
-FACEBOOK_STORY_URL_REGEX = re.compile(r"facebook\.com/stories/", re.IGNORECASE)
 
 # DM 22nd Oct 26 - Imperva's block page, eg idf.il's "Access denied - Error 15 - This request was blocked by our security
 # service ... Powered by Imperva", or the older "Request unsuccessful. Incapsula incident ID: ..."
@@ -74,7 +53,7 @@ FULL_PAGE_MAX_HEIGHT = 15000
 # DM 22nd Oct 26 - social media, whose pages scroll forever (eg youtube's comments and recommended videos filled a
 # screenshot to the 15000px cap), so a full page screenshot isn't useful. They get the top of the page instead
 INFINITE_SCROLL_DOMAINS = (
-    "facebook.com", "instagram.com", "x.com", "twitter.com", "tiktok.com", "t.me", "telegram.me", "telegram.org",
+    "instagram.com", "x.com", "twitter.com", "tiktok.com", "t.me", "telegram.me", "telegram.org",
     "vk.com", "vk.ru", "youtube.com", "youtu.be",
 )
 # how many windows high the screenshot of an infinite scrolling site is
@@ -124,36 +103,6 @@ def save_full_page_screenshot(driver, filename: str, max_height: int = FULL_PAGE
         return False
 
 
-def check_screenshot_for_facebook_issues(screenshot_file: str) -> list[str]:
-    """
-    Runs OCR on the screenshot and returns a list of any Facebook warning/login
-    phrases detected in the text.
-    Am keeping screenshots in secrets/fb-blocked folder
-    """
-    image = Image.open(screenshot_file)
-    text = pytesseract.image_to_string(image).lower()
-    logger.debug(f"OCR extracted text from {screenshot_file}: {text[:300]!r}")
-    return [phrase for phrase in FACEBOOK_WARNING_PHRASES if phrase in text]
-
-
-def log_facebook_login_state(driver, cookie_jar) -> None:
-    """DM 23rd Dec 26 - to find out why Facebook came back logged out: the login cookies' expiry dates in the cookies
-    file, which of them the browser still has after loading the page, and where it ended up, eg /checkpoint/.
-    Never logs a cookie's value or the url's query"""
-    try:
-        in_file = [
-            f"{c.name} expires {time.strftime('%Y-%m-%d', time.gmtime(c.expires)) if c.expires else 'unknown'}"
-            for c in cookie_jar or []
-            if c.name in FACEBOOK_LOGIN_COOKIES and "facebook.com" in c.domain
-        ]
-        in_browser = [c["name"] for c in driver.get_cookies() if c["name"] in FACEBOOK_LOGIN_COOKIES]
-        final_url = driver.current_url.split("?")[0]
-        logger.info(f"FB webdriver login state: {in_file=} {in_browser=} {final_url=} title={driver.title!r}")
-    except Exception as e:
-        # only a log line, so it mustn't lose the screenshot
-        logger.warning(f"Couldn't log the Facebook login state: {e}")
-
-
 # Uses Firefox in webdriver.py
 # Cookies are passed in
 class ScreenshotEnricher(Enricher):
@@ -164,11 +113,11 @@ class ScreenshotEnricher(Enricher):
     def enrich(self, to_enrich: Metadata) -> None:
         url = to_enrich.get_url()
 
-        # DM 23rd Sep 26 - facebook_story_extractor takes its own screenshot after clicking through the
-        # "Click to view story" placeholder - ours would only show the placeholder, and is another story view
-        # from the logged-in account
-        if FACEBOOK_STORY_URL_REGEX.search(url):
-            logger.debug(f"[SKIP] SCREENSHOT for Facebook story, facebook_story_extractor handles it: {url=}")
+        # DM 27th Dec 26 - each screenshot was a new browser with the Facebook cookies, whose login Facebook kept ending
+        # ("You can't create multiple sessions"). The WACZ crawl takes its own, with a login which has never dropped, and
+        # facebook_story_extractor takes a story's
+        if UrlUtil.site_for_hostname(urlparse(url).hostname or "") == "facebook.com":
+            logger.debug(f"[SKIP] SCREENSHOT for Facebook, the WACZ crawl takes one: {url=}")
             return
 
         logger.debug(f"Enriching screenshot for {url=}")
@@ -191,7 +140,6 @@ class ScreenshotEnricher(Enricher):
             self.width,
             self.height,
             self.timeout,
-            facebook_accept_cookies="facebook.com" in url,
             http_proxy=self.http_proxy,
             print_options=self.print_options,
             auth=auth,
@@ -203,8 +151,6 @@ class ScreenshotEnricher(Enricher):
                 driver.get(url)
                 logger.debug(f"Webdriver.get() for {url} took {time.monotonic() - get_started:.1f}s")
                 time.sleep(int(self.sleep_before_screenshot))
-                if "facebook.com" in url:
-                    log_facebook_login_state(driver, (auth or {}).get("cookies_jar"))
 
                 screenshot_file = os.path.join(self.tmp_dir, f"screenshot_{random_str(8)}.png")
                 if is_infinite_scroll_site(url):
@@ -226,17 +172,6 @@ class ScreenshotEnricher(Enricher):
                     to_enrich.add_status_note("screenshot blocked by site")
                 else:
                     to_enrich.add_media(Media(filename=screenshot_file), id="webdriverscreenshot")
-
-                if "facebook.com" in url:
-                    logger.debug(f"Facebook URL detected - about to run image recognition on screenshot {screenshot_file} to check for a login prompt")
-                    facebook_phrases_found = check_screenshot_for_facebook_issues(screenshot_file)
-                    if facebook_phrases_found:
-                        logger.warning(f"Facebook screenshot contains warning/login phrases: {facebook_phrases_found}")
-                        to_enrich.status = f"FACEBOOK PROBLEM: {', '.join(facebook_phrases_found)}"
-                        # on the queue, this status pauses all Facebook jobs (QueueFeederDB.done)
-                    else:
-                        logger.debug(f"No Facebook phrases detected in screenshot which are: {FACEBOOK_WARNING_PHRASES}")
-
 
                 if self.save_to_pdf:
                     pdf_file = os.path.join(self.tmp_dir, f"pdf_{random_str(8)}.pdf")

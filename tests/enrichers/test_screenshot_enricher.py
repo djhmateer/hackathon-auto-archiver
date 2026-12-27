@@ -5,7 +5,6 @@ from selenium.common.exceptions import TimeoutException
 
 from auto_archiver.core import Metadata, Media
 from auto_archiver.modules.screenshot_enricher import ScreenshotEnricher
-from auto_archiver.modules.screenshot_enricher.screenshot_enricher import log_facebook_login_state
 
 
 @pytest.fixture
@@ -345,15 +344,11 @@ def test_scrolls_before_full_page_screenshot_but_not_for_social_media(
 ):
     mock_driver, _, _ = mock_selenium_env
     mock_scroll = mocker.patch("auto_archiver.modules.screenshot_enricher.screenshot_enricher.scroll_through_page")
-    mocker.patch(
-        "auto_archiver.modules.screenshot_enricher.screenshot_enricher.check_screenshot_for_facebook_issues",
-        return_value=[],
-    )
 
     screenshot_enricher.enrich(Metadata().set_url("https://www.aljazeera.com/news/2025/8/31/some-article"))
     mock_scroll.assert_called_once_with(mock_driver)
 
-    screenshot_enricher.enrich(Metadata().set_url("https://www.facebook.com/bellingcat/posts/123"))
+    screenshot_enricher.enrich(Metadata().set_url("https://x.com/bellingcat/status/123"))
     mock_scroll.assert_called_once()
 
 
@@ -412,7 +407,6 @@ def test_block_page_screenshot_is_kept_but_not_as_the_screenshot(
 @pytest.mark.parametrize(
     "url, infinite_scroll",
     [
-        ("https://www.facebook.com/bellingcat/posts/123", True),
         ("https://www.instagram.com/p/DPy3dhQjK0S/", True),
         ("https://x.com/bellingcat/status/123", True),
         ("https://twitter.com/bellingcat/status/123", True),
@@ -438,7 +432,6 @@ def test_is_infinite_scroll_site(url, infinite_scroll):
     "url",
     [
         "https://www.youtube.com/watch?v=7NWN3wivxhA",
-        "https://www.facebook.com/bellingcat/posts/123",
         "https://x.com/bellingcat/status/123",
     ],
 )
@@ -452,10 +445,6 @@ def test_infinite_scroll_site_gets_two_windows_without_scrolling(
     mock_driver.get_full_page_screenshot_as_png.return_value = _png(16764)
     mocker.patch("auto_archiver.utils.url.is_auth_wall", return_value=False)
     mocker.patch("time.sleep")
-    mocker.patch(
-        "auto_archiver.modules.screenshot_enricher.screenshot_enricher.check_screenshot_for_facebook_issues",
-        return_value=[],
-    )
     mock_scroll = mocker.patch("auto_archiver.modules.screenshot_enricher.screenshot_enricher.scroll_through_page")
     screenshot_enricher.tmp_dir = str(tmp_path)
     metadata = Metadata().set_url(url)
@@ -468,24 +457,19 @@ def test_infinite_scroll_site_gets_two_windows_without_scrolling(
     assert Image.open(metadata.get_media_by_id("webdriverscreenshot").filename).size == (1280, 2 * 720)
 
 
-def test_log_facebook_login_state(mocker, caplog):
-    jar = [
-        mocker.Mock(domain=".facebook.com", expires=1798761600, value="secret1"),
-        mocker.Mock(domain=".facebook.com", expires=None, value="secret2"),
-    ]
-    # name is a special argument of Mock, so set it afterwards
-    jar[0].name, jar[1].name = "c_user", "xs"
-    driver = mocker.Mock(current_url="https://www.facebook.com/checkpoint/?token=secret3", title="Facebook")
-    driver.get_cookies.return_value = [{"name": "xs", "value": "secret2"}]
-    with caplog.at_level("INFO"):
-        log_facebook_login_state(driver, jar)
-    assert "in_file=['c_user expires 2027-01-01', 'xs expires unknown'] in_browser=['xs']" in caplog.text
-    assert "final_url='https://www.facebook.com/checkpoint/' title='Facebook'" in caplog.text
-    assert "secret" not in caplog.text
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.facebook.com/<page>/posts/1",
+        "https://web.facebook.com/reel/1",
+        "https://www.facebook.com/stories/1/",
+    ],
+)
+def test_no_browser_is_opened_for_facebook(screenshot_enricher, mock_selenium_env, url):
+    _, mock_driver_class, _ = mock_selenium_env
+    metadata = Metadata().set_url(url)
 
+    screenshot_enricher.enrich(metadata)
 
-def test_log_facebook_login_state_failure_is_only_a_warning(mocker, caplog):
-    driver = mocker.Mock()
-    driver.get_cookies.side_effect = Exception("browser gone")
-    log_facebook_login_state(driver, None)
-    assert "Couldn't log the Facebook login state" in caplog.text
+    mock_driver_class.assert_not_called()
+    assert metadata.media == []

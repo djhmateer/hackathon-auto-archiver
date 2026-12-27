@@ -146,17 +146,18 @@ def test_no_alert_for_other_sites_or_blocks(conn, module, url, note):
 FACEBOOK_URL = "https://www.facebook.com/<page>/posts/1"
 
 
-def finish_facebook(conn, module, status, priority=False):
+def finish_facebook(conn, module, note=None, priority=False):
     job = add_claimed_job(conn, module, url=FACEBOOK_URL, domain="facebook.com", priority=priority)
     list(module)
-    item = Metadata().set_url(FACEBOOK_URL)
-    item.status = status
+    item = Metadata().set_url(FACEBOOK_URL).success("wacz")
+    if note:
+        item.add_status_note(note)
     module.done(item)
     return job
 
 
 def test_a_logged_out_facebook_job_pauses_facebook_clears_its_status_and_raises_an_alert(conn, module):
-    job = finish_facebook(conn, module, "FACEBOOK PROBLEM: create new account, forgotten password")
+    job = finish_facebook(conn, module, "FACEBOOK PROBLEM: WACZ crawl was logged out")
     limit = conn.execute("SELECT max_running FROM site_limits WHERE site = 'facebook.com'").fetchone()
     assert limit["max_running"] == 0
     alerts = conn.execute("SELECT kind, message FROM admin_alerts").fetchall()
@@ -169,7 +170,7 @@ def test_a_logged_out_facebook_job_pauses_facebook_clears_its_status_and_raises_
     # done as blocked, with a blank status on its row, so sync queues it again
     current = db.get_job(conn, job["id"])
     assert (current["status"], current["outcome"]) == ("done", "blocked")
-    assert current["error"] == "facebook.com paused: FACEBOOK PROBLEM: create new account, forgotten password"
+    assert current["error"] == "facebook.com paused: wacz: success (FACEBOOK PROBLEM: WACZ crawl was logged out)"
     assert db.get_last_cells(conn, job["id"]) == {"status": ""}
 
     # no Facebook jobs are claimed, but other sites' are
@@ -183,12 +184,12 @@ def test_a_logged_out_facebook_job_pauses_facebook_clears_its_status_and_raises_
 
 def test_a_logged_out_priority_facebook_job_puts_priority_back_on_its_row(conn, module):
     # so sync queues it again as a priority job
-    job = finish_facebook(conn, module, "FACEBOOK PROBLEM: create new account, forgotten password", priority=True)
+    job = finish_facebook(conn, module, "FACEBOOK PROBLEM: WACZ crawl was logged out", priority=True)
     assert db.get_last_cells(conn, job["id"]) == {"status": "Priority"}
 
 
 def test_a_facebook_job_that_worked_pauses_nothing(conn, module):
-    job = finish_facebook(conn, module, "yt-dlp_Facebook: success")
+    job = finish_facebook(conn, module)
     assert db.get_job(conn, job["id"])["status"] == "done"
     assert conn.execute("SELECT * FROM site_limits WHERE site = 'facebook.com'").fetchone() is None
     assert conn.execute("SELECT * FROM admin_alerts").fetchall() == []

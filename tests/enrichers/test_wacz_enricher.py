@@ -728,13 +728,14 @@ def test_fb_own_post_id_skips_recommended_posts(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    "route, page_html, ocr_phrases, summary",
+    "route, page_html, ocr_phrases, notes, summary",
     [
         # logged out crawl of a photo page showing a login wall
         (
             True,
             FB_PHOTO_HTML,
             ["log in to facebook", "create new account"],
+            ["FACEBOOK PROBLEM: WACZ crawl was logged out", "FACEBOOK PROBLEM: log in to facebook, create new account"],
             "page=photo session=LOGGED_OUT screenshot_ocr=log_in_to_facebook,create_new_account strategy=photo_own_image media_added=2 unique_media=2",
         ),
         # a page without photo routes (eg a video) - no requests to tell the session from, and no carousel
@@ -742,11 +743,20 @@ def test_fb_own_post_id_skips_recommended_posts(tmp_path) -> None:
             False,
             None,
             [],
+            [],
             "page=post session=unknown screenshot_ocr=ok strategy=no_carousel_found media_added=1 unique_media=1",
+        ),
+        # the same, showing a login wall
+        (
+            False,
+            None,
+            ["create new account"],
+            ["FACEBOOK PROBLEM: create new account"],
+            "page=post session=unknown screenshot_ocr=create_new_account strategy=no_carousel_found media_added=1 unique_media=1",
         ),
     ],
 )
-def test_facebook_summary_line(wacz_enricher, tmp_path, mocker, route, page_html, ocr_phrases, summary) -> None:
+def test_facebook_summary_line(wacz_enricher, tmp_path, mocker, route, page_html, ocr_phrases, notes, summary) -> None:
     """one line per FB url of the session, screenshot OCR and strategy, to diagnose prod from the logs"""
     wacz_enricher.tmp_dir = str(tmp_path)
     wacz_enricher.extract_media = True
@@ -761,8 +771,11 @@ def test_facebook_summary_line(wacz_enricher, tmp_path, mocker, route, page_html
     wacz_file = tmp_path / "fb.wacz"
     _write_fb_photo_wacz(wacz_file, FB_PHOTO_IMAGE_URL, route=route, page_html=page_html)
 
-    wacz_enricher.facebook_extract_media_from_wacz(Metadata().set_url(url), str(wacz_file), url)
+    metadata = Metadata().set_url(url)
+    wacz_enricher.facebook_extract_media_from_wacz(metadata, str(wacz_file), url)
 
+    # the note pauses Facebook on the queue
+    assert metadata.get_status_notes() == notes
     assert ocr.call_args[0][0].endswith("browsertrix-screenshot-0.png")
     summaries = [c[0][0] for c in mock_info.call_args_list if c[0][0].startswith("FB summary")]
     assert len(summaries) == 1
