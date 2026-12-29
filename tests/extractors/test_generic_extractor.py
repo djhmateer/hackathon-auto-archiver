@@ -520,6 +520,36 @@ class TestGenericExtractorYtdlpOptions:
         log.warning.assert_not_called()
         log.error.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "url, auth, level, message, expected",
+        [
+            ("https://x.com/a/status/1", True, "debug", "[twitter] 1: Downloading guest token", True),
+            ("https://twitter.com/a/status/1", True, "debug", "[twitter] 1: Downloading guest token", True),
+            ("https://x.com/a/status/1", True, "error", "ERROR: [twitter] 1: Could not authenticate you", True),
+            ("https://x.com/a/status/1", True, "debug", "[twitter] 1: Downloading GraphQL JSON", None),
+            # no cookies set up, so never logged in
+            ("https://x.com/a/status/1", False, "debug", "[twitter] 1: Downloading guest token", None),
+            # a tweet embedded in another site's page
+            ("https://example.com/a", True, "debug", "[twitter] 1: Downloading guest token", None),
+        ],
+    )
+    def test_notes_when_x_is_logged_out(
+        self, extractor, youtube_dl, mocker, make_item, url, auth, level, message, expected
+    ):
+        mocker.patch.object(extractor, "auth_for_site", return_value={"cookies_file": "cookies.txt"} if auth else {})
+        mocker.patch.object(extractor, "suitable_extractors", return_value=[mocker.Mock(IE_NAME="twitter")])
+
+        def download(*_):
+            getattr(self._options(youtube_dl)["logger"], level)(message)
+            return False
+
+        mocker.patch.object(extractor, "download_for_extractor", side_effect=download)
+        item = make_item(url)
+
+        extractor.download(item)
+
+        assert item.get_context("x_logged_out") is expected
+
     def test_real_youtubedl_output_reaches_our_log_not_stdout(self, mocker, capsys):
         import yt_dlp
         from auto_archiver.modules.generic_extractor.generic_extractor import _YtdlpLogger

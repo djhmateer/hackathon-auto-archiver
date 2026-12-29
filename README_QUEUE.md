@@ -407,7 +407,9 @@ $Q "SELECT id, worker, domain, min_mem_available_bytes / 1048576 AS min_mem_mb, 
 
 ### Alerts
 
-These alerts are emailed (see [Configuration](#configuration)): `site_blocked`, `sheet_paused`, `worker_paused`, `writer_discarded`, `reboot_failed`, `facebook_paused` and `instagram_paused`. They're listed in `EMAIL_KINDS` in `job_queue/alerts.py`. `sheet_disagrees` is raised once a day per row for as long as the disagreement lasts, so it isn't emailed; it's counted in the morning report. Each email ends with the alert's kind; [Troubleshooting](#troubleshooting) says what to do for each one.
+These alerts are emailed (see [Configuration](#configuration)): `site_blocked`, `sheet_paused`, `worker_paused`, `writer_discarded`, `reboot_failed`, `facebook_paused`, `instagram_paused` and `x_logged_out`. They're listed in `EMAIL_KINDS` in `job_queue/alerts.py`. `sheet_disagrees` is raised once a day per row for as long as the disagreement lasts, so it isn't emailed; it's counted in the morning report. Each email ends with the alert's kind; [Troubleshooting](#troubleshooting) says what to do for each one.
+
+An `x_logged_out` alert means `x.com_cookies.txt` has no working login (yt-dlp asked X for a guest token), so yt-dlp and the Firefox screenshot are logged out. It's raised at most once a day until fixed. X isn't paused, as the WACZ crawl has its own login (`profile.tar.gz`). Export fresh cookies while logged in to X, save them as `secrets/x.com_cookies.txt`, and run `deploy-workers.sh`.
 
 A `site_blocked` alert means a site in `EMAIL_WHEN_BLOCKED` (in `queue_feeder_db.py`, currently `idf.il`) blocked the crawler, and the status asks for a requeue (`... (WACZ crawl blocked by site - please requeue)`). These blocks usually lift within hours, so clear the row's status to archive it again. The coordinator emails each one once, with the sheet, row, URL and status, then sets its `sent_at`. If Postmark fails, it tries again 5 minutes later.
 

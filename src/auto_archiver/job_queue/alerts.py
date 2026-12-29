@@ -23,6 +23,7 @@ EMAIL_KINDS = (
     "reboot_failed",  # worker_supervisor: a worker couldn't do its daily reboot
     "facebook_paused",  # queue_feeder_db: Facebook came back logged out, so its jobs stop until its login is refreshed
     "instagram_paused",  # queue_feeder_db: Instagram rate limited the WACZ crawl, so its jobs stop until it lifts
+    "x_logged_out",  # queue_feeder_db: X's cookies have no working login, so yt-dlp and Firefox run logged out
 )
 # not emailed: sheet_disagrees, raised once a day per row while a row's status and the queue disagree
 POSTMARK_URL = "https://api.postmarkapp.com/email"

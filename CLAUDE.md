@@ -48,7 +48,7 @@ Server times are UTC. Look in this order:
    `ssh 192.168.1.212 -p 340 "PGPASSWORD=password psql -h localhost -U bob -d auto_archiver -c \"SELECT ...\""`
 2. The coordinator's journal: `journalctl -u aa-coordinator` on 340.
 3. The worker's logs (`jobs.worker`), in `~/auto-archiver/logs/`:
-   - `1debug.log*` - DEBUG, every line tagged `| job <id> |`, so `grep "| job 92 |"` gives a whole job
+   - `1debug*.log` - DEBUG, every line tagged `| job <id> |`, so `grep "| job 92 |"` gives a whole job
    - `console/job_<id>.log` - ERROR-level console output and crashes, one header per attempt (kept 14 days)
    - `hangs.log` - thread stacks when a row runs over 30 minutes
    - `journalctl -u aa-worker-supervisor` for claims, kills and reboots; `journalctl -k` for OOM kills

@@ -26,6 +26,7 @@ from auto_archiver.core import Metadata, Media
 from auto_archiver.utils import get_datetime_from_str
 from auto_archiver.utils.misc import ydl_entry_to_filename
 from auto_archiver.utils.deletion_detection import detect_deletion, flag_as_deleted
+from auto_archiver.utils import url as UrlUtil
 from .dropin import GenericDropin
 
 # DM 2nd Oct 26 - yt-dlp's default is no socket timeout, so a connection that goes silent hangs the run (prod: 1-6h).
@@ -64,7 +65,12 @@ class _YtdlpLogger:
     All at DEBUG: yt-dlp warns a lot, and this extractor already logs its own failures.
     """
 
+    # DM 29th Dec 26 - yt-dlp only asks X for a guest token when its cookies have no login
+    x_logged_out = False
+
     def debug(self, msg: str) -> None:
+        if msg.startswith("[twitter]") and "Downloading guest token" in msg:
+            self.x_logged_out = True
         # --verbose dumps every param in plain text, incl. password and http_headers (an auth "cookie" lives there)
         if msg.startswith("[debug] params:"):
             msg = "[debug] params: (omitted - contains credentials)"
@@ -77,6 +83,9 @@ class _YtdlpLogger:
         logger.debug(f"yt-dlp: WARNING: {msg}")
 
     def error(self, msg: str) -> None:
+        # X's answer to a login it has ended
+        if "[twitter]" in msg and "Could not authenticate you" in msg:
+            self.x_logged_out = True
         logger.debug(f"yt-dlp: {msg}")  # already starts with "ERROR:"
 
 
@@ -836,7 +845,8 @@ class GenericExtractor(Extractor):
             ydl_options += self.ytdlp_args.split(" ")
 
         # allsubtitles and subtitleslangs not working as expected, so default lang is always "en"
-        ydl = yt_dlp.YoutubeDL(_parse_ytdlp_options(ydl_options))
+        options = _parse_ytdlp_options(ydl_options)
+        ydl = yt_dlp.YoutubeDL(options)
         ydl.add_progress_hook(_stop_endless_download)
 
         result: Metadata = None
@@ -853,4 +863,10 @@ class GenericExtractor(Extractor):
                 break
             if local_result:
                 result = result.merge(local_result) if result else local_result
+
+        is_x = UrlUtil.domain_for_url(url).removeprefix("www.") in ("x.com", "twitter.com")
+        if is_x and "cookies_file" in auth and options["logger"].x_logged_out:
+            # the Firefox screenshot uses the same cookies. The WACZ crawl doesn't, it has its own login
+            logger.warning(f"X is logged out for yt-dlp and the Firefox screenshot - refresh {auth['cookies_file']}")
+            item.set_context("x_logged_out", True)
         return result if result else False

@@ -104,6 +104,14 @@ def describe_files(item: Metadata) -> list[dict]:
     return files
 
 
+X_LOGGED_OUT_MESSAGE = (
+    "X is logged out for yt-dlp and the Firefox screenshot\n\n"
+    "x.com_cookies.txt has no working login. X jobs still run, as the WACZ crawl has its own login, but yt-dlp misses "
+    "posts X only shows when logged in. Export fresh cookies to secrets/x.com_cookies.txt while logged in to X, then "
+    "run deploy-workers.sh"
+)
+
+
 class QueueFeederDB(Feeder, Database):
     def _with_database(self, action):
         """Runs action(conn) with a new connection, retrying connection failures"""
@@ -168,6 +176,10 @@ class QueueFeederDB(Feeder, Database):
         logger.success(f" {self.row_description}")
         if failures := item.get_store_failures():
             logger.warning(f"{len(failures)} file(s) couldn't be stored: {', '.join(failures)}")
+        if item.get_context("x_logged_out"):
+            # DM 29th Dec 26 - no pause, as the WACZ crawl has its own login and still captures the post. The message has
+            # nothing about this job, so it's one alert a day until the cookies are refreshed
+            self._with_database(lambda conn: db.add_alert_once(conn, "x_logged_out", X_LOGGED_OUT_MESSAGE))
         cells = build_result_cells(item, cached)
         try:
             result, files = describe_result(item, cells, cached), describe_files(item)

@@ -195,6 +195,18 @@ def test_a_facebook_job_that_worked_pauses_nothing(conn, module):
     assert conn.execute("SELECT * FROM admin_alerts").fetchall() == []
 
 
+def test_x_logged_out_raises_one_alert_a_day_and_pauses_nothing(conn, module):
+    job = add_claimed_job(conn, module, url="https://x.com/profile1/status/1", domain="x.com")
+    list(module)
+    item = Metadata().set_url(job["url"]).success("wacz").set_context("x_logged_out", True)
+    module.done(item)
+    module.done(item)
+
+    assert [a["kind"] for a in conn.execute("SELECT kind FROM admin_alerts").fetchall()] == ["x_logged_out"]
+    assert conn.execute("SELECT * FROM site_limits WHERE site = 'x.com' AND max_running = 0").fetchone() is None
+    assert db.get_job(conn, job["id"])["outcome"] == "success"
+
+
 INSTAGRAM_URL = "https://www.instagram.com/p/<post_id>/"
 RATE_LIMITED = "WACZ crawl blocked by site - HTTP 429 - please requeue"
 
