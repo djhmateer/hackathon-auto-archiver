@@ -67,6 +67,8 @@ class _YtdlpLogger:
 
     # DM 29th Dec 26 - yt-dlp only asks X for a guest token when its cookies have no login
     x_logged_out = False
+    # DM 31st Dec 26 - YouTube wants a login to prove our age, so there's no video
+    age_restricted = False
 
     def debug(self, msg: str) -> None:
         if msg.startswith("[twitter]") and "Downloading guest token" in msg:
@@ -86,6 +88,8 @@ class _YtdlpLogger:
         # X's answer to a login it has ended
         if "[twitter]" in msg and "Could not authenticate you" in msg:
             self.x_logged_out = True
+        if "[youtube]" in msg and "Sign in to confirm your age" in msg:
+            self.age_restricted = True
         logger.debug(f"yt-dlp: {msg}")  # already starts with "ERROR:"
 
 
@@ -869,4 +873,8 @@ class GenericExtractor(Extractor):
             # the Firefox screenshot uses the same cookies. The WACZ crawl doesn't, it has its own login
             logger.warning(f"X is logged out for yt-dlp and the Firefox screenshot - refresh {auth['cookies_file']}")
             item.set_context("x_logged_out", True)
+        if not result and options["logger"].age_restricted:
+            # the page is still archived by the WACZ crawl and others, which would make the row a plain success
+            logger.warning(f"YouTube video is age-restricted, so yt-dlp couldn't download it: {url}")
+            item.add_status_note("age-restricted YouTube video not downloaded by yt-dlp")
         return result if result else False

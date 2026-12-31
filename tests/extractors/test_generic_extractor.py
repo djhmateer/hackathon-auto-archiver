@@ -6,6 +6,7 @@ from os.path import dirname
 
 import pytest
 
+from auto_archiver.core import Metadata
 from auto_archiver.modules.generic_extractor.generic_extractor import GenericExtractor
 from .test_extractor_base import TestExtractorBase
 
@@ -549,6 +550,32 @@ class TestGenericExtractorYtdlpOptions:
         extractor.download(item)
 
         assert item.get_context("x_logged_out") is expected
+
+    @pytest.mark.parametrize(
+        "message, downloaded, noted",
+        [
+            ("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate", False, True),
+            # another extractor got it
+            ("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate", True, False),
+            ("ERROR: [youtube] abc: Video unavailable", False, False),
+        ],
+    )
+    def test_notes_an_age_restricted_youtube_video(
+        self, extractor, youtube_dl, mocker, make_item, message, downloaded, noted
+    ):
+        mocker.patch.object(extractor, "suitable_extractors", return_value=[mocker.Mock(IE_NAME="youtube")])
+
+        def download(*_):
+            self._options(youtube_dl)["logger"].error(message)
+            return Metadata().success("yt-dlp_Youtube") if downloaded else False
+
+        mocker.patch.object(extractor, "download_for_extractor", side_effect=download)
+        item = make_item("https://www.youtube.com/watch?v=abc")
+
+        extractor.download(item)
+
+        # a note makes the job's outcome partial, even once the WACZ crawl archives the page
+        assert item.get_status_notes() == (["age-restricted YouTube video not downloaded by yt-dlp"] if noted else [])
 
     def test_real_youtubedl_output_reaches_our_log_not_stdout(self, mocker, capsys):
         import yt_dlp
